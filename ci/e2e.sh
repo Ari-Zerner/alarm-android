@@ -95,9 +95,11 @@ d --es op set --ei in 5 --ez one true --es sound gone >/dev/null; want "a lost f
 
 echo "== three stages, phone dozing"
 VOL=$(vol); SEEN=$(applog | wc -l)
-adb shell input keyevent KEYCODE_SLEEP; adb shell dumpsys battery unplug; adb shell dumpsys deviceidle force-idle | tail -1
+adb shell dumpsys battery unplug; sleep 2; adb shell input keyevent KEYCODE_SLEEP; sleep 2      # unplugging wakes the screen
+adb shell dumpsys deviceidle force-idle | tail -1
 d --es op set --ei in 150 --ei gap 60 >/dev/null
 check "Android lists it as the next alarm clock" '[ -n "$(nextalarm)" ]'
+sleep 10; check "the phone is asleep just before" 'adb shell dumpsys power | grep -qE "mWakefulness=(Asleep|Dozing)"'
 want "stage 1 rings" 'ringing=true playing=gentle stage=0' 60; sleep 2
 check "it plays on the alarm channel" 'adb shell dumpsys audio | grep state:started | grep -q USAGE_ALARM'
 check "the screen came on" 'adb shell dumpsys power | grep -q mWakefulness=Awake'
