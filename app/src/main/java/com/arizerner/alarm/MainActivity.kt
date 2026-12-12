@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -172,7 +173,34 @@ class MainActivity : ComponentActivity() {
                         },
                         Modifier.padding(4.dp), style = MaterialTheme.typography.titleMedium)
                 }
+                if (Jots.available(this@MainActivity)) item { AskKeel(now) }
                 items(alarms, key = { it.id }) { AlarmCard(it, now) }
+            }
+        }
+    }
+
+    @Composable
+    private fun AskKeel(now: Long) {
+        var text by rememberSaveable { mutableStateOf("") }
+        val jots = remember(tick, now) { store.jots.filter { now - it.sentAt < 12 * 3600_000L }.takeLast(3) }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedTextField(text, { text = it.take(500) }, Modifier.fillMaxWidth(), label = { Text("Ask Keel") },
+                placeholder = { Text("Up by 7 tomorrow") }, trailingIcon = {
+                    TextButton({ Jots.send(this@MainActivity, text) { tick++ }; text = "" }, enabled = text.isNotBlank()) { Text("Send") }
+                })
+            for (j in jots) Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                val late = j.ok == null && now - j.sentAt > Jots.PATIENCE
+                Column(Modifier.weight(1f)) {
+                    Text(j.text)
+                    Text(when {
+                        j.ok == true -> j.message
+                        j.ok == false -> "Not set. ${j.message}"
+                        late -> "Not set yet. Keel hasn't answered, so set it by hand."
+                        else -> "Not set yet. Asking Keel…"
+                    }, color = if (j.ok == false || late) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.bodyMedium)
+                }
+                if (j.ok != null || late) TextButton({ Jots.dismiss(this@MainActivity, j.id); tick++ }) { Text("Clear") }
             }
         }
     }

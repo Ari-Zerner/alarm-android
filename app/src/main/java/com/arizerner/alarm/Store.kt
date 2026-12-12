@@ -7,6 +7,9 @@ import org.json.JSONObject
 import java.io.File
 import java.time.LocalDateTime
 
+/** Something Ari typed for Keel. ok: null until Keel says what happened. */
+data class Jot(val id: String, val text: String, val sentAt: Long, val ok: Boolean? = null, val message: String = "")
+
 /** Alarms, the current session and settings, in device-protected storage so they're readable before the first unlock. */
 class Store(ctx: Context) {
     private val c = ctx.applicationContext.createDeviceProtectedStorageContext()
@@ -36,6 +39,12 @@ class Store(ctx: Context) {
     var volume: Int get() = p.getInt("volume", 100); set(v) { p.edit().putInt("volume", v).commit() }
     var spotify: Boolean get() = p.getBoolean("spotify", false); set(v) { p.edit().putBoolean("spotify", v).commit() }
     var playlist: String get() = p.getString("playlist", EVERYDAY_SHUFFLE)!!; set(v) { p.edit().putString("playlist", v).commit() }
+
+    var jots: List<Jot>
+        get() = JSONArray(p.getString("jots", "[]")).let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).run {
+            Jot(getString("id"), getString("text"), getLong("at"), if (has("ok")) getBoolean("ok") else null, optString("msg")) } } }
+        set(v) { p.edit().putString("jots", JSONArray(v.takeLast(20).map {
+            JSONObject().put("id", it.id).put("text", it.text).put("at", it.sentAt).put("ok", it.ok).put("msg", it.message) }).toString()).commit() }
 
     fun alarm(id: String) = alarms.find { it.id == id }
     fun put(a: Alarm) { val l = alarms; alarms = if (l.any { it.id == a.id }) l.map { if (it.id == a.id) a else it } else l + a }

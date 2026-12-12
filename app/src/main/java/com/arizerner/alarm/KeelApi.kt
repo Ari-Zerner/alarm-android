@@ -91,6 +91,37 @@ object KeelApi {
     }
 }
 
+/** The "Ask Keel" box. It hands Ari's words to the Keel app and never claims an alarm is set until Keel reports back. */
+object Jots {
+    const val PATIENCE = 2 * 60_000L
+    private val KEEL_JOTS = Uri.parse("content://com.arizerner.keel.jots")
+
+    fun available(c: Context) = KeelApi.isKeel(c, c.packageManager.resolveContentProvider("com.arizerner.keel.jots", 0)?.packageName)
+
+    fun send(c: Context, text: String, changed: () -> Unit) {
+        val j = Jot(newId(), text.trim().take(500), System.currentTimeMillis())
+        val s = Store(c.applicationContext)
+        synchronized(this) { s.jots = s.jots + j }
+        changed()
+        Thread {
+            val r = runCatching {
+                c.contentResolver.call(KEEL_JOTS, "jot", null, Bundle().apply { putString("jot_id", j.id); putString("text", j.text); putLong("sent_at", j.sentAt) })
+            }.onFailure { s.log("Keel app: $it") }.getOrNull()
+            if (r?.getBoolean("ok") != true) finish(s, j.id, false, r?.getString("message") ?: "Couldn't reach the Keel app")
+            Handler(Looper.getMainLooper()).post(changed)
+        }.start()
+    }
+
+    fun result(c: Context, b: Bundle) = finish(Store(c), b.getString("jot_id") ?: "", b.getBoolean("ok"), b.getString("message") ?: "")
+
+    @Synchronized private fun finish(s: Store, id: String, ok: Boolean, message: String): Boolean {
+        if (s.jots.none { it.id == id }) return false
+        s.jots = s.jots.map { if (it.id == id) it.copy(ok = ok, message = message.take(200)) else it }
+        return true
+    }
+    @Synchronized fun dismiss(c: Context, id: String) { val s = Store(c); s.jots = s.jots.filter { it.id != id } }
+}
+
 class KeelActivity : Activity() {
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
@@ -129,6 +160,7 @@ class AlarmProvider : ContentProvider() {
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         check()
+        if (method == "jot_result") return Bundle().apply { putBoolean("ok", Jots.result(context!!, extras ?: Bundle())) }
         if (method != "set" && method != "remove") return null
         val t = FutureTask(Callable { KeelApi.apply(context!!, method, extras ?: Bundle()) })
         val id = Binder.clearCallingIdentity()
