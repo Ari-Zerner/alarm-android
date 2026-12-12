@@ -14,6 +14,14 @@ bad() { echo "FAIL $1"; FAILED=1; }
 want() { local k s=""; for ((k = 0; k < $3; k++)); do s=$(state); [[ $s =~ $2 ]] && { ok "$1"; return; }; sleep 1; done; bad "$1: $s"; }
 never() { local k s=""; for ((k = 0; k < $3; k++)); do s=$(state); [[ $s =~ $2 ]] && { bad "$1: $s"; return; }; sleep 1; done; ok "$1"; }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
+# The screen as text, and a tap on whatever carries that text: positions differ between screens.
+ui() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml; }
+press() {
+    local b; b=$(ui | grep -oE "text=\"$1\"[^>]*bounds=\"[^\"]*\"" | tail -1 | grep -oE '[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+' | tr -c '0-9\n' ' ')
+    [ -n "$b" ] || { bad "no \"$1\" on screen"; return; }
+    set -- $b; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); sleep 2
+}
+seen() { if [[ $(ui) == *"$2"* ]]; then ok "$1"; else bad "$1"; fi; }
 clean() { d --es op up >/dev/null; d --es op delete >/dev/null; d --es op delete --es id u >/dev/null; sleep 1; }
 booted() { adb wait-for-device; until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 2; done; }
 restart() { adb reboot; sleep 5; booted; }
@@ -24,9 +32,15 @@ nextalarm() { adb shell dumpsys alarm | grep -A2 'Next alarm clock' | head -3; }
 adb install -r "$APK" >/dev/null
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS
 adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 4; shot main
-adb shell input tap 896 2155; sleep 2; shot editor; adb shell input keyevent KEYCODE_BACK; sleep 1
-adb shell input tap 966 146; sleep 2; shot settings; adb shell input keyevent KEYCODE_BACK; sleep 1
-adb shell cmd uimode night yes; sleep 2; d --es op daily --ei h 7 >/dev/null; sleep 6; shot dark; adb shell cmd uimode night no; clean
+echo "== pages"
+press "New alarm"; seen "the editor opens" "Minutes between stages"; shot editor; adb shell input keyevent KEYCODE_BACK; sleep 1
+press "Settings"; seen "Settings opens" "Loudest volume"; shot settings
+press "Start test alarm"; want "the test button arms a test alarm" 'armed=\[[^]]*test' 5
+d --es op up >/dev/null; d --es op delete --es id test >/dev/null
+adb shell cmd uimode night yes; sleep 3; adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 2
+press "Settings"; seen "Settings opens in dark mode" "Loudest volume"; shot dark-settings; adb shell input keyevent KEYCODE_BACK; sleep 1
+d --es op daily --ei h 7 >/dev/null; sleep 6; seen "the list shows a new alarm" "7:00 AM"; shot dark
+adb shell cmd uimode night no; sleep 2; clean
 
 echo "== three stages, phone dozing"
 VOL=$(vol)
