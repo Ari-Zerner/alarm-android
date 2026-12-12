@@ -27,7 +27,7 @@ booted() { adb wait-for-device; until [ "$(adb shell getprop sys.boot_completed 
 restart() { adb reboot; sleep 5; booted; }
 vol() { adb shell cmd media_session volume --stream 4 --get | grep -o 'volume is [0-9]*'; }
 applog() { adb shell run-as $PKG cat /data/user_de/0/$PKG/files/log.txt; }
-nextalarm() { adb shell dumpsys alarm | grep -A2 'Next alarm clock' | head -3; }
+nextalarm() { adb shell dumpsys alarm | grep -A2 'Next alarm clock' | grep -oE 'time:[0-9]+' | head -1; }      # the instant only: the rest counts down
 
 adb install -r "$APK" >/dev/null
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS
@@ -53,6 +53,25 @@ adb shell cmd statusbar add-tile $PKG/.NextAlarmTile; sleep 2; adb shell cmd sta
 adb shell cmd statusbar collapse; adb shell input keyevent KEYCODE_HOME; sleep 2
 adb shell cmd statusbar click-tile $PKG/.NextAlarmTile; sleep 3
 check "it opens the app" 'adb shell dumpsys activity activities | grep -q "ResumedActivity.*MainActivity"'; clean
+
+echo "== skip, pause, pick a date"
+soon() { adb shell dumpsys notification --noredact | grep -o 'tag=soon' | head -1; }
+adb shell am start -W -n $PKG/.MainActivity >/dev/null; d --es op daily --ei h 7 >/dev/null; sleep 6; shot skip-before
+A=$(nextalarm); press "Skip t[a-z]*"; seen "the list says it's skipped" "Skipping"; shot skipped
+check "the next alarm moved a day" '[ "$A" != "$(nextalarm)" ]'
+press "Don[^\"]*t skip"; check "and back" '[ "$A" = "$(nextalarm)" ]'
+press "Settings"; press "Pause until[^\"]*"; seen "a calendar opens" "Cancel"; shot calendar; press "Cancel"; adb shell input keyevent KEYCODE_BACK; sleep 1
+press "New alarm"; seen "a date can be picked" "Pick a date"; adb shell input keyevent KEYCODE_BACK; clean
+check "no heads-up without an alarm" '[ -z "$(soon)" ]'
+d --es op set --ei in 3000 --ei gap 60 >/dev/null; sleep 1; check "a heads-up shows before an alarm" '[ -n "$(soon)" ]'
+adb shell cmd statusbar expand-notifications; sleep 2; seen "it offers to turn it off" "Turn off"; shot heads-up
+press "Turn off"; adb shell cmd statusbar collapse; want "turning it off there works" 'armed=\[\] alarms=\[t:false\]' 5
+check "and the heads-up goes away" '[ -z "$(soon)" ]'; clean
+
+echo "== another app or an assistant sets an alarm"
+E=android.intent.extra.alarm
+adb shell am start -W -a android.intent.action.SET_ALARM -p $PKG --ei $E.HOUR 5 --ei $E.MINUTES 45 --ez $E.SKIP_UI true 2>&1 | tail -3
+want "it's set" 'armed=\[[^]]+\] alarms=\[a[a-z0-9]*:true\]' 5; clean
 
 echo "== one sound"
 d --es op set --ei in 40 --ei gap 10 --ez one true --es sound gentle >/dev/null; want "only the alarm itself is armed" 'armed=\[t/2\]' 3

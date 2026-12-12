@@ -33,6 +33,7 @@ object Notes {
         it.createNotificationChannel(NotificationChannel("ring", "Ringing alarms", NotificationManager.IMPORTANCE_HIGH).apply {
             setSound(null, null); enableVibration(false); setBypassDnd(true); lockscreenVisibility = Notification.VISIBILITY_PUBLIC })
         it.createNotificationChannel(NotificationChannel("shown", "Alarm already on screen", NotificationManager.IMPORTANCE_LOW))
+        it.createNotificationChannel(NotificationChannel("soon", "Coming up", NotificationManager.IMPORTANCE_LOW))
         it.createNotificationChannel(NotificationChannel("info", "Missed and changed alarms", NotificationManager.IMPORTANCE_DEFAULT))
     }
 
@@ -55,6 +56,24 @@ object Notes {
         val next = if (s.stage < Logic.LAST && a != null) s.upBy - (Logic.LAST - s.stage - 1) * a.gapSec * 1000L else 0
         return if (next > System.currentTimeMillis()) "Snooze until ${time(c, next)}" else "Snooze ${a?.snoozeMin ?: 5} min"
     }
+
+    /** Shows exactly these as coming up, and clears the rest. Skipping needs the phone unlocked: a pocket can't turn an alarm off. */
+    fun upcoming(c: Context, l: List<Pair<Alarm, Long>>) {
+        val n = nm(c)
+        n.activeNotifications.filter { it.tag == "soon" && l.none { x -> x.first.id.hashCode() == it.id } }.forEach { n.cancel("soon", it.id) }
+        for ((a, t) in l) {
+            val skip = PendingIntent.getBroadcast(c, a.id.hashCode(), Intent(c, HeadsUpReceiver::class.java).setAction("skip").putExtra("id", a.id).putExtra("upBy", t),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            n.notify("soon", a.id.hashCode(), Notification.Builder(c, "soon").setSmallIcon(R.drawable.ic_note).setOnlyAlertOnce(true)
+                .setContentTitle("Alarm at ${time(c, t)}").setContentText(a.label.ifBlank { null })
+                .setContentIntent(PendingIntent.getActivity(c, 1, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+                .addAction(Notification.Action.Builder(null, if (a.days.isEmpty()) "Turn off" else "Skip this one", skip).setAuthenticationRequired(true).build()).build())
+        }
+    }
+
+    fun added(c: Context, a: Alarm, t: Long) = nm(c).notify(a.id.hashCode(), Notification.Builder(c, "info").setSmallIcon(R.drawable.ic_note)
+        .setContentTitle("Alarm set for ${day(c, t).replaceFirstChar(Char::lowercase)}, ${time(c, t)}").setContentText("Asked for by another app or your assistant.").setAutoCancel(true)
+        .setContentIntent(PendingIntent.getActivity(c, 1, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).build())
 
     /** Ari's own alarms never change silently, whatever asked for it. */
     fun keelChanged(c: Context, a: Alarm, what: String) = nm(c).notify("keel".hashCode() xor a.id.hashCode(), Notification.Builder(c, "info")

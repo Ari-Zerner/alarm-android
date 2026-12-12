@@ -101,6 +101,30 @@ class LogicTest {
         assertEquals("Song: live", d("gentle", "clear", "file:a1:Song: live"))
     }
 
+    @Test fun pickedDate() {
+        val now = t("2026-12-14T12:00:00"); val a = Alarm("a", date = LocalDate.parse("2026-12-20").toEpochDay(), handled = now)
+        assertEquals(t("2026-12-20T07:00:00"), Logic.next(a, now, tokyo).upBy)
+        assertEquals(t("2026-12-20T07:00:00", la), Logic.next(a, now, la).upBy)
+        assertNull(Logic.next(a.copy(handled = t("2026-12-20T07:00:00")), t("2026-12-20T08:00:00"), tokyo).upBy)      // rings once
+        assertNull(Logic.next(a.copy(date = LocalDate.parse("2026-12-14").toEpochDay()), now, tokyo).upBy)           // already passed
+    }
+
+    @Test fun pausedUntilADay() {
+        val now = t("2026-12-14T12:00:00"); val d = LocalDate.parse("2027-03-20").toEpochDay()
+        val a = Alarm("a", days = daily, pause = d, handled = now)
+        assertEquals(t("2027-03-20T07:00:00"), Logic.next(a, now, tokyo).upBy)              // further off than the 60-day search
+        val back = Logic.next(a, t("2027-03-20T06:00:00"), tokyo)
+        assertEquals(t("2027-03-20T07:00:00"), back.upBy); assertNull(back.missed)
+        assertEquals(t("2026-12-15T07:00:00"), Logic.next(a.copy(days = emptySet()), now, tokyo).upBy)
+    }
+
+    @Test fun skipOnce() {
+        val now = t("2026-12-14T12:00:00"); val a = Alarm("a", days = daily, handled = now, skip = setOf(1L))
+        val s = Logic.skipNext(a, now, tokyo)!!
+        assertEquals(t("2026-12-16T07:00:00"), Logic.next(s, now, tokyo).upBy); assertEquals(1, s.skip.size)
+        assertFalse(Logic.skipNext(a.copy(days = emptySet()), now, tokyo)!!.enabled)
+    }
+
     @Test fun staleSessions() {
         val now = 100 * min
         assertTrue(Logic.stale(Session("a", now - 60 * min, Logic.LAST, now - 1), now))

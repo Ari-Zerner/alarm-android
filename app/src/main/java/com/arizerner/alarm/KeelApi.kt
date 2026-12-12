@@ -44,17 +44,17 @@ object KeelApi {
             val hour = m.groupValues[1].toInt()
             val minute = m.groupValues[2].toInt()
             if (hour > 23 || minute > 59) throw Bad("Bad time")
-            a = a.copy(hour = hour, minute = minute, at = 0)
+            a = a.copy(hour = hour, minute = minute, at = 0, date = 0)
         }
         if (b.containsKey("at")) {
             val at = b.getLong("at")
             if (at <= System.currentTimeMillis()) throw Bad("That time has already passed")
             val z = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault())
-            a = a.copy(at = at, days = emptySet(), hour = z.hour, minute = z.minute)
+            a = a.copy(at = at, date = 0, days = emptySet(), hour = z.hour, minute = z.minute)
         }
         b.getIntArray("days")?.let { d ->
             if (d.any { it !in 1..7 }) throw Bad("Bad days")
-            a = a.copy(days = d.toSet())
+            a = a.copy(days = d.toSet(), date = if (d.isEmpty()) a.date else 0)
         }
         b.getLongArray("skip")?.let { a = a.copy(skip = it.toSet()) }
         if (b.containsKey("gap")) {

@@ -58,7 +58,26 @@ object Scheduler {
             am.setAlarmClock(AlarmManager.AlarmClockInfo(r.time, show), pending(c, i, PendingIntent.FLAG_UPDATE_CURRENT))
         }
         s.armed = want.keys
+        runCatching { headsUp(c, s, now, zone) }.onFailure { s.log("heads-up: $it") }     // a nicety: it must never stop an alarm
         s.log("armed ${want.size} ($why)" + (want.values.minOfOrNull { it.time }?.let { ", next ${java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDateTime().withNano(0)}" } ?: ""))
+    }
+
+    /** A quiet notification from two hours before an alarm, so it can be skipped when Ari's already up. */
+    private const val HEADS_UP = 2 * 3600_000L
+    private fun headsUp(c: Context, s: Store, now: Long, zone: ZoneId) {
+        val am = c.getSystemService(AlarmManager::class.java)
+        val coming = s.alarms.filter { it.enabled && it.id != TEST && it.id != s.session?.alarmId }
+            .mapNotNull { a -> Logic.next(a, now, zone).upBy?.let { Triple(a, it, Logic.rings(a, it, now).first().time) } }
+        val (soon, later) = coming.partition { it.third - HEADS_UP <= now }
+        Notes.upcoming(c, soon.map { it.first to it.second })
+        val p = pending(c, Intent(c, HeadsUpReceiver::class.java).setAction("look"), PendingIntent.FLAG_UPDATE_CURRENT)
+        val t = later.minOfOrNull { it.third }
+        if (t == null) am.cancel(p) else am.setAndAllowWhileIdle(AlarmManager.RTC, t - HEADS_UP, p)
+    }
+
+    fun skipNext(c: Context, id: String) {
+        val a = Store(c).alarm(id)?.takeIf { it.enabled } ?: return
+        Logic.skipNext(a, System.currentTimeMillis(), ZoneId.systemDefault())?.let { save(c, it, "skipped $id once") }
     }
 
     /** When the first sound of any alarm comes, for the main screen and for Keel. */
@@ -84,6 +103,17 @@ class StageReceiver : BroadcastReceiver() {
         Store(c).log("due ${r.alarmId} stage ${r.stage + 1}")
         c.startForegroundService(Intent(c, RingService::class.java).setAction("ring")
             .putExtra("id", r.alarmId).putExtra("stage", r.stage).putExtra("upBy", r.upBy))
+    }
+}
+
+class HeadsUpReceiver : BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) {
+        val id = i.getStringExtra("id")
+        if (i.action != "skip" || id == null) return Scheduler.rearm(c, "heads-up")
+        // Only the occurrence the notification was about: an old one must not skip tomorrow's.
+        val a = Store(c).alarm(id)
+        if (a != null && a.enabled && Logic.next(a, System.currentTimeMillis(), ZoneId.systemDefault()).upBy == i.getLongExtra("upBy", 0)) Scheduler.skipNext(c, id)
+        else Scheduler.rearm(c, "old heads-up")
     }
 }
 

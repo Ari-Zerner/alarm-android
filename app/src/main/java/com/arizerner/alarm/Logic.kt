@@ -2,6 +2,7 @@ package com.arizerner.alarm
 
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 
@@ -20,6 +21,8 @@ data class Alarm(
     val one: Boolean = false,                   // one sound, no stages
     val sounds: List<String> = Sounds.DEFAULT,  // one per stage, see Sounds; with one sound, only the last counts
     val vibrate: Boolean = true, val snoozeMin: Int = 5,
+    val date: Long = 0,                         // a one-time alarm's day (epoch day); 0 = the next time the clock shows its time
+    val pause: Long = 0,                        // a repeating alarm stays quiet before this day (epoch day)
 ) {
     /** How long before T the first stage comes. */
     val lead get() = if (one) 0L else Logic.LAST * gapSec * 1000L
@@ -37,14 +40,25 @@ object Logic {
     const val QUIET_RING = 5 * 60_000L      // stages 1 and 2 ring this long, then wait for the next stage
     const val LAST_RING = 60 * 60_000L      // the last stage gives up (and says so) after an hour
 
+    private fun time(a: Alarm, d: LocalDate, zone: ZoneId) = d.atTime(LocalTime.of(a.hour, a.minute)).atZone(zone).toInstant().toEpochMilli()
+
+    /** The alarm without its next occurrence: a repeating one sits that day out, a one-time one is off. Null if none is coming. */
+    fun skipNext(a: Alarm, now: Long, zone: ZoneId): Alarm? {
+        val d = Instant.ofEpochMilli(next(a, now, zone).upBy ?: return null).atZone(zone).toLocalDate().toEpochDay()
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().toEpochDay()
+        return if (a.days.isEmpty()) a.copy(enabled = false) else a.copy(skip = a.skip.filter { it >= today }.toSet() + d)
+    }
+
     /** First time strictly after [t]; null for a one-time instant that has passed. */
     fun after(a: Alarm, t: Long, zone: ZoneId): Long? {
         if (a.at > 0) return a.at.takeIf { it > t }
-        val from = Instant.ofEpochMilli(t).atZone(zone).toLocalDate()
+        if (a.days.isEmpty() && a.date > 0) return time(a, LocalDate.ofEpochDay(a.date), zone).takeIf { it > t }
+        val today = Instant.ofEpochMilli(t).atZone(zone).toLocalDate()
+        val from = if (a.days.isNotEmpty()) maxOf(today, LocalDate.ofEpochDay(a.pause)) else today
         for (i in 0..60L) {
             val d = from.plusDays(i)
             if (a.days.isNotEmpty() && (d.dayOfWeek.value !in a.days || d.toEpochDay() in a.skip)) continue
-            val ms = d.atTime(LocalTime.of(a.hour, a.minute)).atZone(zone).toInstant().toEpochMilli()
+            val ms = time(a, d, zone)
             if (ms > t) return ms
         }
         return null

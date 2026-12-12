@@ -19,6 +19,17 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SHOW_ALARMS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".SetAlarmActivity" android:exported="true" android:theme="@style/Invisible" android:excludeFromRecents="true"
+            android:permission="com.android.alarm.permission.SET_ALARM">
+            <intent-filter>
+                <action android:name="android.intent.action.SET_ALARM" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
         <!-- Keel's "Set alarm" cards (Ari taps Set in the Keel app). Any other caller only opens the editor, prefilled. -->
         <activity android:name=".KeelActivity" android:exported="true" android:theme="@style/Invisible" android:excludeFromRecents="true">
@@ -34,6 +45,7 @@
         <service android:name=".RingService" android:exported="false" android:directBootAware="true"
             android:foregroundServiceType="systemExempted" />
         <receiver android:name=".StageReceiver" android:exported="false" android:directBootAware="true" />
+        <receiver android:name=".HeadsUpReceiver" android:exported="false" android:directBootAware="true" />
         <receiver android:name=".RearmReceiver" android:exported="true" android:directBootAware="true">
             <intent-filter>
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />

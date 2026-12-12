@@ -222,11 +222,20 @@ class MainActivity : ComponentActivity() {
                     Text(listOf(a.label, whenText).filter { it.isNotBlank() }.joinToString(" · "), color = c)
                     Text(if (a.one) Sounds.describe(a) else "Three stages from ${clock(a, 2 * a.gapSec)}", color = c, style = MaterialTheme.typography.bodyMedium)
                     val skips = a.skip.filter { it >= LocalDate.now().toEpochDay() }.sorted().map(LocalDate::ofEpochDay)
+                    if (a.days.isNotEmpty() && a.pause > LocalDate.now().toEpochDay())
+                        Text("Paused until ${dayText(a.pause)}", color = MaterialTheme.colorScheme.error)
                     if (skips.isNotEmpty()) Text("Skipping " + skips.joinToString {
                         "${it.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())} ${it.dayOfMonth}" }, color = c)
+                    if (a.enabled && a.days.isNotEmpty()) {
+                        fun set(x: Alarm, why: String) { Scheduler.save(this@MainActivity, x, why); tick++ }
+                        val flat = Modifier.offset(x = (-12).dp)
+                        if (a.pause > LocalDate.now().toEpochDay()) TextButton({ set(a.copy(pause = 0), "resumed ${a.id}") }, flat) { Text("Resume now") }
+                        else if (skips.isNotEmpty()) TextButton({ set(a.copy(skip = emptySet()), "unskipped ${a.id}") }, flat) { Text("Don't skip") }
+                        else if (up != null) TextButton({ Scheduler.skipNext(this@MainActivity, a.id); tick++ }, flat) { Text("Skip ${Notes.day(this@MainActivity, up).replaceFirstChar { if (it == 'T') 't' else it }}") }
+                    }
                 }
                 Switch(a.enabled, { on ->
-                    if (on && a.at in 1..System.currentTimeMillis()) draft = a.copy(at = 0)      // its moment has passed: pick a new time
+                    if (on && Logic.next(a.copy(handled = System.currentTimeMillis()), System.currentTimeMillis(), ZoneId.systemDefault()).upBy == null) draft = a.copy(at = 0, date = 0)      // its moment has passed: pick a new time
                     else Scheduler.save(this@MainActivity, a.copy(enabled = on), if (on) "on" else "off")
                     tick++
                 })
@@ -240,6 +249,8 @@ class MainActivity : ComponentActivity() {
         val time = rememberTimePickerState(a0.hour, a0.minute, DateFormat.is24HourFormat(this))
         var label by remember { mutableStateOf(a0.label) }
         var days by remember { mutableStateOf(a0.days) }
+        var date by remember { mutableLongStateOf(a0.date) }
+        var dating by remember { mutableStateOf(false) }
         var gap by remember { mutableIntStateOf(a0.gapSec) }
         var one by remember { mutableStateOf(a0.one) }
         var sounds by remember { mutableStateOf(a0.sounds) }
@@ -248,11 +259,13 @@ class MainActivity : ComponentActivity() {
         var choosing by remember { mutableStateOf<Int?>(null) }
         DisposableEffect(Unit) { soundNote = ""; onDispose { picked = null; preview.stop() } }
         // A commitment's fixed instant stays only while its time is untouched.
-        val keepsAt = a0.at > 0 && time.hour == a0.hour && time.minute == a0.minute && days.isEmpty()
+        val keepsAt = a0.at > 0 && time.hour == a0.hour && time.minute == a0.minute && days.isEmpty() && date == 0L
         val a = a0.copy(
             label = label.trim(), hour = time.hour, minute = time.minute, days = days, gapSec = gap, enabled = true,
-            one = one, sounds = sounds, vibrate = vibrate, snoozeMin = snooze,
+            date = if (days.isEmpty()) date else 0, one = one, sounds = sounds, vibrate = vibrate, snoozeMin = snooze,
             at = if (keepsAt) a0.at else 0, skip = if (days == a0.days) a0.skip else emptySet())
+        val gone = Logic.next(a.copy(handled = System.currentTimeMillis()), System.currentTimeMillis(), ZoneId.systemDefault()).upBy == null
+        if (dating) DayDialog("Set", { date = it; days = emptySet() }) { dating = false }
         choosing?.let { i ->
             SoundDialog(a.sound(i), { k -> sounds = List(3) { if (it == i) k else a.sound(it) } }) { choosing = null }
         }
@@ -260,7 +273,7 @@ class MainActivity : ComponentActivity() {
             TopAppBar({ Text(if (known) "Edit alarm" else "New alarm") },
                 navigationIcon = { TextButton({ draft = null }) { Text("Cancel") } },
                 actions = {
-                    TextButton({ Scheduler.save(this@MainActivity, a, "saved"); store.template = a; draft = null; tick++ }) { Text("Save", fontWeight = FontWeight.Bold) }
+                    TextButton({ Scheduler.save(this@MainActivity, a, "saved"); store.template = a; draft = null; tick++ }, enabled = !gone) { Text("Save", fontWeight = FontWeight.Bold) }
                 })
         }) { p ->
             Column(
@@ -289,8 +302,10 @@ class MainActivity : ComponentActivity() {
                 Column {
                     Text("Repeat", style = MaterialTheme.typography.titleMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (d in 1..7) FilterChip(d in days, { days = if (d in days) days - d else days + d }, { Text(Logic.dayNames(setOf(d))) })
+                        for (d in 1..7) FilterChip(d in days, { days = if (d in days) days - d else days + d; date = 0 }, { Text(Logic.dayNames(setOf(d))) })
+                        FilterChip(date > 0 && days.isEmpty(), { if (date > 0) date = 0 else dating = true }, { Text(if (date > 0) "Once, ${dayText(date)}" else "Pick a date") })
                     }
+                    if (gone) Text("That time has already passed.", color = MaterialTheme.colorScheme.error)
                 }
                 if (!one) Column {
                     Text("Minutes between stages", style = MaterialTheme.typography.titleMedium)
@@ -310,6 +325,21 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun dayText(d: Long) = LocalDate.ofEpochDay(d).let {
+        "${it.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())}, ${it.month.getDisplayName(TextStyle.SHORT, Locale.getDefault())} ${it.dayOfMonth}" }
+
+    /** Picks a day from today on. The calendar works in UTC midnights, which are epoch days exactly. */
+    @Composable
+    private fun DayDialog(ok: String, pick: (Long) -> Unit, close: () -> Unit) {
+        val today = LocalDate.now().toEpochDay()
+        val st = rememberDatePickerState(selectableDates = object : SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis / 86_400_000L >= today
+        })
+        DatePickerDialog(close, confirmButton = {
+            TextButton({ st.selectedDateMillis?.let { pick(it / 86_400_000L) }; close() }, enabled = st.selectedDateMillis != null) { Text(ok) }
+        }, dismissButton = { TextButton(close) { Text("Cancel") } }) { DatePicker(st) }
     }
 
     /** Tapping a sound picks it and plays it, so choosing never means guessing. */
@@ -349,6 +379,14 @@ class MainActivity : ComponentActivity() {
                 Text("Test", style = title)
                 Text("Runs all three stages in under a minute: in 10, 30 and 50 seconds. Lock your phone after tapping.")
                 Button({ test() }) { Text("Start test alarm") }
+            }
+            Column {
+                var pausing by remember { mutableStateOf(false) }
+                val repeating = remember(tick) { store.alarms.filter { it.enabled && it.days.isNotEmpty() } }
+                Text("Pause", style = title)
+                Text("Quiets every repeating alarm until the day you pick. They ring again that day. One-time alarms still ring.")
+                Button({ pausing = true }, enabled = repeating.isNotEmpty()) { Text(if (repeating.isEmpty()) "No repeating alarms" else "Pause until…") }
+                if (pausing) DayDialog("Pause", { d -> repeating.forEach { Scheduler.save(this@MainActivity, it.copy(pause = d), "paused ${it.id}") }; tick++; back() }) { pausing = false }
             }
             Column {
                 Text("Quick settings", style = title)
