@@ -102,7 +102,7 @@ object Jots {
     fun available(c: Context) = KeelApi.isKeel(c, c.packageManager.resolveContentProvider("com.arizerner.keel.jots", 0)?.packageName)
 
     fun send(c: Context, text: String, changed: () -> Unit) {
-        val j = Jot(newId(), text.trim().take(500), System.currentTimeMillis())
+        val j = Jot(newId(), text.trim().take(300), System.currentTimeMillis())
         val s = Store(c.applicationContext)
         synchronized(this) { s.jots = s.jots + j }
         changed()

@@ -184,7 +184,7 @@ class MainActivity : ComponentActivity() {
         var text by rememberSaveable { mutableStateOf("") }
         val jots = remember(tick, now) { store.jots.filter { now - it.sentAt < 12 * 3600_000L }.takeLast(3) }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedTextField(text, { text = it.take(500) }, Modifier.fillMaxWidth(), label = { Text("Ask Keel") },
+            OutlinedTextField(text, { text = it.take(300) }, Modifier.fillMaxWidth(), label = { Text("Ask Keel") },
                 placeholder = { Text("Up by 7 tomorrow") }, trailingIcon = {
                     TextButton({ Jots.send(this@MainActivity, text) { tick++ }; text = "" }, enabled = text.isNotBlank()) { Text("Send") }
                 })
