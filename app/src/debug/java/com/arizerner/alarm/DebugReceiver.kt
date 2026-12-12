@@ -3,6 +3,7 @@ package com.arizerner.alarm
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 
 /** Only in test builds: lets ci/e2e.sh drive the real app on an emulator. */
 class DebugReceiver : BroadcastReceiver() {
@@ -11,9 +12,15 @@ class DebugReceiver : BroadcastReceiver() {
         val id = i.getStringExtra("id") ?: "t"
         when (i.getStringExtra("op")) {
             "set" -> Scheduler.save(c, Alarm(id, "Test", at = System.currentTimeMillis() + i.getIntExtra("in", 60) * 1000L,
-                gapSec = i.getIntExtra("gap", 20)), "debug")
+                gapSec = i.getIntExtra("gap", 20), one = i.getBooleanExtra("one", false), vibrate = i.getBooleanExtra("vibrate", true),
+                sounds = Sounds.DEFAULT.dropLast(1) + when (val x = i.getStringExtra("sound") ?: "bright") {
+                    "copy" -> Sounds.add(c, Uri.parse("android.resource://${c.packageName}/${R.raw.gentle}"))
+                    "gone" -> "file:gone:Deleted"
+                    else -> x
+                }), "debug")
             "daily" -> Scheduler.save(c, Alarm(id, "Daily", i.getIntExtra("h", 7), 0, (1..7).toSet()), "debug")
             "delete" -> Scheduler.delete(c, id, "debug")
+            "wipe" -> s.alarms.forEach { Scheduler.delete(c, it.id, "debug") }
             "snooze" -> RingService.snooze(c)
             "up" -> RingService.imUp(c, "I'm up")
             "spotify" -> s.spotify = true

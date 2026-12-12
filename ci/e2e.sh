@@ -22,7 +22,7 @@ press() {
     set -- $b; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); sleep 2
 }
 seen() { if [[ $(ui) == *"$2"* ]]; then ok "$1"; else bad "$1"; fi; }
-clean() { d --es op up >/dev/null; d --es op delete >/dev/null; d --es op delete --es id u >/dev/null; sleep 1; }
+clean() { d --es op up >/dev/null; d --es op wipe >/dev/null; sleep 1; }
 booted() { adb wait-for-device; until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 2; done; }
 restart() { adb reboot; sleep 5; booted; }
 vol() { adb shell cmd media_session volume --stream 4 --get | grep -o 'volume is [0-9]*'; }
@@ -33,7 +33,12 @@ adb install -r "$APK" >/dev/null
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS
 adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 4; shot main
 echo "== pages"
-press "New alarm"; seen "the editor opens" "Minutes between stages"; shot editor; adb shell input keyevent KEYCODE_BACK; sleep 1
+press "New alarm"; seen "the editor opens" "Three stages"; shot editor
+press "One sound"; press "Sound"; seen "the sounds to pick from" "Audio file"; shot sounds
+press "Harsh"; check "picking a sound plays it" 'adb shell dumpsys audio | grep state:started | grep -q USAGE_ALARM'
+press "Silent"; press "Done"; seen "the pick shows" "Silent"; shot editor-one
+press "Save"; seen "the list says vibrate only" "Vibrate only"; shot one
+press "New alarm"; check "a new alarm starts like the last one" '[[ $(ui) != *"Minutes between"* && $(ui) == *"Silent"* ]]'; adb shell input keyevent KEYCODE_BACK; clean
 press "Settings"; seen "Settings opens" "Loudest volume"; shot settings
 press "Start test alarm"; want "the test button arms a test alarm" 'armed=\[[^]]*test' 5
 d --es op up >/dev/null; d --es op delete --es id test >/dev/null
@@ -41,6 +46,33 @@ adb shell cmd uimode night yes; sleep 3; adb shell am start -W -n $PKG/.MainActi
 press "Settings"; seen "Settings opens in dark mode" "Loudest volume"; shot dark-settings; adb shell input keyevent KEYCODE_BACK; sleep 1
 d --es op daily --ei h 7 >/dev/null; sleep 6; seen "the list shows a new alarm" "7:00 AM"; shot dark
 adb shell cmd uimode night no; sleep 2; clean
+
+echo "== quick-settings button"
+d --es op daily --ei h 7 >/dev/null
+adb shell cmd statusbar add-tile $PKG/.NextAlarmTile; sleep 2; adb shell cmd statusbar expand-settings; sleep 3; seen "it shows the next alarm" "7:00 AM"; shot tile
+adb shell cmd statusbar collapse; adb shell input keyevent KEYCODE_HOME; sleep 2
+adb shell cmd statusbar click-tile $PKG/.NextAlarmTile; sleep 3
+check "it opens the app" 'adb shell dumpsys activity activities | grep -q "ResumedActivity.*MainActivity"'; clean
+
+echo "== one sound"
+d --es op set --ei in 40 --ei gap 10 --ez one true --es sound gentle >/dev/null; want "only the alarm itself is armed" 'armed=\[t/2\]' 3
+never "nothing rings early" 'ringing=true' 10; want "it rings with its own sound" 'ringing=true playing=gentle stage=2' 25
+d --es op snooze >/dev/null; want "snooze" 'ringing=false.*snoozed=true' 3; clean
+
+echo "== vibrate only, and silent"
+V0=$(vol); adb shell input keyevent KEYCODE_SLEEP
+d --es op set --ei in 5 --ez one true --es sound silent >/dev/null; want "vibrates" 'ringing=true playing=vibrate stage=2' 15; sleep 2
+check "no sound" '! adb shell dumpsys audio | grep state:started | grep -q USAGE_ALARM'
+check "alarm volume untouched" '[ "$V0" = "$(vol)" ]'
+check "the alarm is on screen" 'adb shell dumpsys activity activities | grep -q "ResumedActivity.*RingActivity"'; clean
+d --es op set --ei in 5 --ez one true --es sound silent --ez vibrate false >/dev/null; want "silent" 'ringing=true playing=silent' 15; clean
+d --es op set --ei in 5 --ez one true --es sound loud >/dev/null; want "a loud one rings" 'playing=loud .*id=t' 15
+d --es op set --es id u --ei in 4 --ez one true --es sound silent >/dev/null; sleep 8
+want "a silent one doesn't quiet it" 'playing=loud .*id=t' 3; clean
+
+echo "== own sound files"
+d --es op set --ei in 5 --ez one true --es sound copy >/dev/null; want "a copied sound plays" 'ringing=true playing=file' 15; clean
+d --es op set --ei in 5 --ez one true --es sound gone >/dev/null; want "a lost file falls back to a built-in sound" 'ringing=true playing=bright' 15; clean
 
 echo "== three stages, phone dozing"
 VOL=$(vol)
@@ -53,7 +85,7 @@ check "the screen came on" 'adb shell dumpsys power | grep -q mWakefulness=Awake
 check "with the alarm showing" 'adb shell dumpsys activity activities | grep -q "ResumedActivity.*RingActivity"'
 shot stage1
 want "stage 2 rings" 'ringing=true playing=clear stage=1' 60; sleep 2; shot stage2
-want "stage 3 rings" 'ringing=true playing=loud stage=2' 60; sleep 2; shot stage3
+want "stage 3 rings" 'ringing=true playing=bright stage=2' 60; sleep 2; shot stage3
 # The quiet between stages is short here and polling a dozing phone is slow, so the app's own log is the witness.
 check "each stage rang, went quiet, and led to the next" '[ "$(applog | grep -oE "(ringing|unanswered:?) t stage [123]" | tr "\n" " ")" = "ringing t stage 1 unanswered: t stage 1 ringing t stage 2 unanswered: t stage 2 ringing t stage 3 " ]'
 never "stage 3 keeps ringing" 'ringing=false' 20
@@ -66,23 +98,23 @@ d --es op set --ei in 50 --ei gap 20 >/dev/null; want "rings" 'ringing=true.*sta
 d --es op snooze >/dev/null; want "snooze is quiet" 'ringing=false playing= stage=0' 3
 want "the next stage still comes" 'ringing=true playing=clear stage=1' 25
 d --es op up >/dev/null; never "I'm up cancels the last stage" 'ringing=true' 30; clean
-d --es op set --ei in 5 --ei gap 60 >/dev/null; want "last stage" 'ringing=true playing=loud' 12
+d --es op set --ei in 5 --ei gap 60 >/dev/null; want "last stage" 'ringing=true playing=bright' 12
 d --es op snooze >/dev/null; want "the last snooze is armed" 'ringing=false.*snoozed=true armed=\[t/snooze\]' 3; clean
 
 echo "== two alarms at once"
 d --es op set --es id u --ei in 70 --ei gap 30 >/dev/null; d --es op set --ei in 8 --ei gap 60 >/dev/null
-want "first alarm's last stage" 'ringing=true playing=loud stage=2 id=t' 15; sleep 12
-want "the other's gentle stage doesn't interrupt it" 'ringing=true playing=loud stage=2 id=t' 3
+want "first alarm's last stage" 'ringing=true playing=bright stage=2 id=t' 15; sleep 12
+want "the other's gentle stage doesn't interrupt it" 'ringing=true playing=bright stage=2 id=t' 3
 d --es op up >/dev/null; want "one I'm up answers both" 'stage=null .*armed=\[\]' 5; clean
 
 echo "== process killed while ringing"
-d --es op set --ei in 5 --ei gap 60 >/dev/null; want "rings" 'ringing=true playing=loud' 12
+d --es op set --ei in 5 --ei gap 60 >/dev/null; want "rings" 'ringing=true playing=bright' 12
 adb shell run-as $PKG kill -9 "$(adb shell pidof $PKG)"; sleep 3
-want "rings again" 'ringing=true playing=loud stage=2' 40; clean
+want "rings again" 'ringing=true playing=bright stage=2' 40; clean
 
 echo "== app updated while ringing"
-d --es op set --ei in 5 --ei gap 60 >/dev/null; want "rings" 'ringing=true playing=loud' 12
-adb install -r "$APK" >/dev/null; want "rings again after the update" 'ringing=true playing=loud stage=2' 25; clean
+d --es op set --ei in 5 --ei gap 60 >/dev/null; want "rings" 'ringing=true playing=bright' 12
+adb install -r "$APK" >/dev/null; want "rings again after the update" 'ringing=true playing=bright stage=2' 25; clean
 
 echo "== another app can't read or change alarms"
 d --es op set --ei in 3000 --ei gap 60 >/dev/null
@@ -99,20 +131,20 @@ adb shell cmd alarm set-timezone America/Los_Angeles; sleep 3; B=$(nextalarm)
 check "a routine alarm moves with the zone" '[ "$A" != "$B" ]'; clean
 
 echo "== Spotify missing"
-d --es op spotify >/dev/null; d --es op set --ei in 5 --ei gap 60 >/dev/null
-want "the built-in alarm takes over" 'ringing=true playing=loud' 20; clean
+d --es op spotify >/dev/null; d --es op set --ei in 5 --ei gap 60 --es sound song >/dev/null
+want "the built-in alarm takes over" 'ringing=true playing=bright' 20; clean
 
 echo "== restarted, with a PIN: rings before the first unlock"
 adb shell locksettings set-pin 1234
-d --es op set --ei in 170 --ei gap 30 >/dev/null; restart
+d --es op set --ei in 170 --ei gap 30 --es sound copy >/dev/null; restart
 check "still locked" 'adb shell dumpsys user | grep -q RUNNING_LOCKED'
 want "an early stage rings" 'ringing=true playing=(gentle|clear)' 170; sleep 5
 check "the alarm screen is up before the first unlock" 'adb shell dumpsys activity activities | grep -q "ResumedActivity.*RingActivity"'; shot locked
-want "the last stage rings" 'ringing=true playing=loud stage=2' 80; clean
+want "the last stage rings, with a copied sound" 'ringing=true playing=file stage=2' 80; clean
 
 echo "== phone off at the time"
 d --es op set --ei in 12 --ei gap 3 >/dev/null; restart
-want "rings on coming back" 'ringing=true playing=loud stage=2' 60; clean
+want "rings on coming back" 'ringing=true playing=bright stage=2' 60; clean
 adb shell locksettings clear --old 1234
 
 adb shell run-as $PKG cat /data/user_de/0/$PKG/files/log.txt > "$OUT/app-log.txt" 2>&1

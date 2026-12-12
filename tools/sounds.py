@@ -38,3 +38,16 @@ for k, t in enumerate([0, .18, .36, .54, 1, 1.18, 1.36, 1.54, 2, 2.18, 2.36, 2.5
     y = sum(np.sin(2 * np.pi * f * n * tt) / n for n in (1, 3, 5, 7))
     add(b, t, y * np.minimum(1, np.minimum(tt, d - tt) / .004))
 save("loud", b)
+# bright: the same key, upbeat: bouncing bass, offbeat chords and a tune on top. Wakes without hurting.
+BT = 60 / 116; N = 32
+b = np.zeros(int(N * BT * SR))
+PR = [(50, [62, 66, 69]), (57, [61, 64, 69]), (59, [62, 66, 71]), (55, [62, 67, 71])] * 2
+TUNE = [78, 81, 86, 0, 85, 81, 78, 81, 76, 81, 85, 0, 83, 81, 76, 73, 78, 83, 86, 0, 85, 83, 78, 83, 79, 83, 86, 0, 88, 86, 83, 79]
+for c, (root, ch) in enumerate(PR):
+    for q in range(4):
+        add(b, (c * 4 + q) * BT, pluck(root + (12 if q == 2 else 0), .9, .55, 1.6))
+        for m in ch: add(b, (c * 4 + q + .5) * BT, pluck(m + 12, .5, .20, 1.2))
+    for k in range(8):
+        m = TUNE[(c * 8 + k) % 32]
+        if m: add(b, (c * 4 + k / 2) * BT, pluck(m, 1.1, .5 if k % 2 == 0 else .4, 1.8))
+save("bright", b)

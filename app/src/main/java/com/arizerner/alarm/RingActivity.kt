@@ -42,8 +42,8 @@ class RingActivity : ComponentActivity() {
             val a = remember(tick) { s?.let { store.alarm(it.alarmId) } }
             LaunchedEffect(s == null) { if (s == null) finishAndRemoveTask() }
             if (s != null) {
-                val start = s.upBy - Logic.LAST * (a?.gapSec ?: 900) * 1000L
-                val f = if (s.stage == Logic.LAST) 1f else ((now - start).toFloat() / (s.upBy - start)).coerceIn(0f, 1f)
+                val start = s.upBy - (a?.lead ?: 0)
+                val f = if (s.stage == Logic.LAST || s.upBy <= start) 1f else ((now - start).toFloat() / (s.upBy - start)).coerceIn(0f, 1f)
                 LaunchedEffect((f * 100).toInt()) {
                     window.attributes = window.attributes.apply { screenBrightness = .03f + .97f * f * f }
                 }

@@ -62,6 +62,11 @@ object KeelApi {
             if (gap !in 1..60) throw Bad("Bad gap")
             a = a.copy(gapSec = gap * 60)
         }
+        // stages 1 or 3; sound = the last (or only) one; "silent" with vibrate = vibrate only.
+        if (b.containsKey("stages")) a = a.copy(one = when (b.getInt("stages")) { 1 -> true; 3 -> false; else -> throw Bad("Bad stages") })
+        b.getString("sound")?.let { if (it !in Sounds.BUILT_IN && it != Sounds.SILENT) throw Bad("No such sound"); a = a.copy(sounds = a.sounds.dropLast(1) + it) }
+        if (b.containsKey("vibrate")) a = a.copy(vibrate = b.getBoolean("vibrate"))
+        if (b.containsKey("snooze")) a = a.copy(snoozeMin = b.getInt("snooze").also { if (it !in 1..30) throw Bad("Bad snooze") })
         return a.copy(enabled = b.getBoolean("enabled", true))
     }
 
@@ -154,10 +159,12 @@ class AlarmProvider : ContentProvider() {
         check()
         val now = System.currentTimeMillis()
         val z = ZoneId.systemDefault()
-        val out = MatrixCursor(arrayOf("id", "label", "hour", "minute", "days", "at", "enabled", "next", "source", "gap", "skip"))
+        val out = MatrixCursor(arrayOf("id", "label", "hour", "minute", "days", "at", "enabled", "next", "source", "gap", "skip",
+            "stages", "sound", "vibrate", "snooze"))
         for (a in Store(context!!).alarms) out.addRow(arrayOf<Any>(
             a.id, a.label, a.hour, a.minute, a.days.sorted().joinToString(","), a.at, if (a.enabled) 1 else 0,
-            if (a.enabled) Logic.next(a, now, z).upBy ?: 0L else 0L, a.source, a.gapSec / 60, a.skip.joinToString(",")))
+            if (a.enabled) Logic.next(a, now, z).upBy ?: 0L else 0L, a.source, a.gapSec / 60, a.skip.joinToString(","),
+            if (a.one) 1 else 3, a.sound(Logic.LAST).substringBefore(':'), if (a.vibrate) 1 else 0, a.snoozeMin))
         return out
     }
 

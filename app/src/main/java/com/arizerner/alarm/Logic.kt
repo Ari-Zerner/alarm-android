@@ -6,7 +6,8 @@ import java.time.LocalTime
 import java.time.ZoneId
 
 /**
- * An alarm is "up by" a time. Three stages lead to it: gentle at T-2·gap, clearer at T-gap, the song at T.
+ * An alarm is "up by" a time. Either one sound at T, or three stages leading to it: T-2·gap, T-gap, T.
+ * An alarm with one sound only ever has the last stage.
  * `at` (an instant, for a commitment) wins over hour/minute (the phone's wall clock, following the time zone).
  * `handled`: everything up to this instant has been dealt with (answered, missed and told, or before it was saved).
  */
@@ -16,7 +17,14 @@ data class Alarm(
     val at: Long = 0, val enabled: Boolean = true, val gapSec: Int = 900,
     val source: String = "ari", val handled: Long = 0,
     val skip: Set<Long> = emptySet(),           // dates (epoch days) a repeating alarm sits out
-)
+    val one: Boolean = false,                   // one sound, no stages
+    val sounds: List<String> = Sounds.DEFAULT,  // one per stage, see Sounds; with one sound, only the last counts
+    val vibrate: Boolean = true, val snoozeMin: Int = 5,
+) {
+    /** How long before T the first stage comes. */
+    val lead get() = if (one) 0L else Logic.LAST * gapSec * 1000L
+    fun sound(stage: Int) = sounds.getOrNull(stage) ?: Sounds.DEFAULT[stage]
+}
 
 /** What's going on with the alarm being answered right now. ringUntil 0 = quiet; snoozeUntil only in the last stage. */
 data class Session(val alarmId: String, val upBy: Long, val stage: Int, val ringUntil: Long, val snoozeUntil: Long = 0)
@@ -28,7 +36,6 @@ object Logic {
     const val GRACE = 30 * 60_000L          // phone was off at T but is back within this: ring now rather than skip
     const val QUIET_RING = 5 * 60_000L      // stages 1 and 2 ring this long, then wait for the next stage
     const val LAST_RING = 60 * 60_000L      // the last stage gives up (and says so) after an hour
-    const val LAST_SNOOZE = 5 * 60_000L
 
     /** First time strictly after [t]; null for a one-time instant that has passed. */
     fun after(a: Alarm, t: Long, zone: ZoneId): Long? {
@@ -62,7 +69,7 @@ object Logic {
 
     /** Stages still to come for an occurrence; if T itself has passed, the last one at once. */
     fun rings(a: Alarm, upBy: Long, now: Long): List<Ring> {
-        val l = (0..LAST).map { Ring(a.id, it, upBy - (LAST - it) * a.gapSec * 1000L, upBy) }.filter { it.time > now }
+        val l = ((if (a.one) LAST else 0)..LAST).map { Ring(a.id, it, upBy - (LAST - it) * a.gapSec * 1000L, upBy) }.filter { it.time > now }
         return l.ifEmpty { listOf(Ring(a.id, LAST, now + 1000, upBy)) }
     }
 
@@ -72,17 +79,17 @@ object Logic {
     fun stale(s: Session, now: Long) =
         if (s.stage == LAST && s.snoozeUntil == 0L) s.ringUntil <= now else maxOf(s.upBy, s.snoozeUntil) + GRACE <= now
 
-    /** Should a newly due stage take over from what's going on? */
-    fun takesOver(cur: Session?, r: Ring, now: Long): Boolean = when {
+    /** Should a newly due stage take over from what's going on? [mute]: it makes no sound, and what's going on does. */
+    fun takesOver(cur: Session?, r: Ring, now: Long, mute: Boolean = false): Boolean = when {
         cur == null || cur.alarmId == r.alarmId -> true
-        cur.stage == LAST && (cur.ringUntil > now || cur.snoozeUntil > 0) -> r.stage == LAST
+        cur.stage == LAST && (cur.ringUntil > now || cur.snoozeUntil > 0) -> r.stage == LAST && !mute
         cur.ringUntil > now -> r.stage >= cur.stage
         else -> true
     }
 
     /** "I'm up" also answers every other alarm whose gentle stage has already begun. */
     fun startedBy(a: Alarm, now: Long, zone: ZoneId): Long? =
-        if (!a.enabled) null else next(a, now, zone).upBy?.takeIf { it - LAST * a.gapSec * 1000L <= now }
+        if (!a.enabled) null else next(a, now, zone).upBy?.takeIf { it - a.lead <= now }
 
     fun dayNames(days: Set<Int>): String = when (days) {
         emptySet<Int>() -> ""

@@ -45,6 +45,10 @@
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
         </receiver>
+        <service android:name=".NextAlarmTile" android:exported="true" android:label="Next alarm" android:icon="@drawable/ic_note"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
         <!-- Read-only list of alarms; the provider itself only answers the Keel app (checked by signing key). -->
         <provider android:name=".AlarmProvider" android:authorities="com.arizerner.alarm.alarms" android:exported="true" />
     </application>

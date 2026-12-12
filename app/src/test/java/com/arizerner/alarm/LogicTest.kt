@@ -80,6 +80,27 @@ class LogicTest {
         assertTrue(Logic.takesOver(Session("a", now, 0, 0), Ring("b", 0, now, now), now))
     }
 
+    @Test fun oneSoundHasNoEarlyStages() {
+        val up = t("2026-12-14T07:00:00"); val a = Alarm("a", one = true)
+        assertEquals(listOf(Ring("a", Logic.LAST, up, up)), Logic.rings(a, up, up - 60 * min))
+        assertNull(Logic.startedBy(a.copy(handled = up - 60 * min), up - min, tokyo))      // answering another alarm can't cancel it early
+        assertEquals(up, Logic.startedBy(Alarm("b", handled = up - 60 * min), up - min, tokyo))
+    }
+
+    @Test fun silentAlarmNeverQuietsARingingOrSnoozedOne() {
+        val now = 1_000_000L; val last = Session("a", now, Logic.LAST, now + min); val r = Ring("b", Logic.LAST, now, now)
+        assertFalse(Logic.takesOver(last, r, now, mute = true))
+        assertFalse(Logic.takesOver(last.copy(ringUntil = 0, snoozeUntil = now + min), r, now, mute = true))
+        assertTrue(Logic.takesOver(null, r, now, mute = true))
+    }
+
+    @Test fun soundNames() {
+        fun d(vararg s: String, vib: Boolean = true) = Sounds.describe(Alarm("a", one = true, vibrate = vib, sounds = s.toList()))
+        assertEquals("Vibrate only", d("gentle", "clear", "silent"))
+        assertEquals("Silent", d("gentle", "clear", "silent", vib = false))
+        assertEquals("Song: live", d("gentle", "clear", "file:a1:Song: live"))
+    }
+
     @Test fun staleSessions() {
         val now = 100 * min
         assertTrue(Logic.stale(Session("a", now - 60 * min, Logic.LAST, now - 1), now))

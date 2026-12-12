@@ -4,7 +4,11 @@ package com.arizerner.alarm
 
 import android.Manifest
 import android.app.NotificationManager
+import android.app.StatusBarManager
+import android.content.ComponentName
 import android.content.Intent
+import android.graphics.drawable.Icon
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -33,11 +37,9 @@ import androidx.compose.ui.unit.sp
 import com.spotify.android.appremote.api.SpotifyAppRemote
 import kotlinx.coroutines.delay
 import org.json.JSONObject
-import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.TextStyle
-import java.util.Date
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
@@ -47,6 +49,28 @@ class MainActivity : ComponentActivity() {
     private var tick by mutableIntStateOf(0)
     private var draft by mutableStateOf<Alarm?>(null)
     private var spotifyNote by mutableStateOf("")
+    private var picked: ((String) -> Unit)? = null      // where a sound chosen in another app's picker goes
+    private var soundNote by mutableStateOf("")
+    private val pickTone = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        r.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)?.let(::keep)
+    }
+    private val pickFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(::keep) }
+
+    /** Copies the chosen sound into the app, so the alarm doesn't depend on the file staying put. */
+    private fun keep(u: Uri) {
+        soundNote = "Copying the sound…"
+        Thread {
+            val r = runCatching { Sounds.add(this, u) }.onFailure { store.log("add sound: $it") }
+            runOnUiThread {
+                soundNote = if (r.isSuccess) "" else "That sound couldn't be used. The alarm keeps the one it had."
+                r.getOrNull()?.let { picked?.invoke(it) }
+            }
+        }.start()
+    }
+
+    private val preview by lazy { Sounds.Preview(this) }
+    override fun onPause() { preview.stop(); super.onPause() }
+
     private val ask = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (!ok) startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
         tick++
@@ -56,6 +80,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(b)
         enableEdgeToEdge()
         Scheduler.rearm(this, "opened")
+        if (b == null) Sounds.tidy(this, store.alarms + store.template)
         take(intent)
         setContent { MaterialTheme(if (isSystemInDarkTheme()) DARK else LIGHT) { App() } }
     }
@@ -95,19 +120,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun addTile() = getSystemService(StatusBarManager::class.java).requestAddTileService(
+        ComponentName(this, NextAlarmTile::class.java), "Next alarm", Icon.createWithResource(this, R.drawable.ic_note), mainExecutor) { }
+
     private fun test() {
         Scheduler.save(this, Alarm(Scheduler.TEST, "Test alarm", at = System.currentTimeMillis() + 50_000, gapSec = 20), "test")
         tick++
-    }
-
-    private fun day(t: Long): String {
-        val d = Instant.ofEpochMilli(t).atZone(ZoneId.systemDefault()).toLocalDate()
-        return when (d.toEpochDay() - LocalDate.now().toEpochDay()) {
-            0L -> "Today"
-            1L -> "Tomorrow"
-            in 2L..6L -> d.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())
-            else -> DateFormat.getMediumDateFormat(this).format(Date(t))
-        }
     }
 
     private fun clock(a: Alarm, minusSec: Int = 0): String {
@@ -149,7 +167,7 @@ class MainActivity : ComponentActivity() {
         val bad = remember(tick, now) { problems() }
         Scaffold(
             topBar = { TopAppBar({ Text("Alarms") }, actions = { TextButton(settings) { Text("Settings") } }) },
-            floatingActionButton = { ExtendedFloatingActionButton({ draft = Alarm(newId()) }) { Text("New alarm") } },
+            floatingActionButton = { ExtendedFloatingActionButton({ draft = store.template.run { Alarm(newId(), hour = hour, minute = minute, gapSec = gapSec, one = one, sounds = sounds, vibrate = vibrate, snoozeMin = snoozeMin) } }) { Text("New alarm") } },
         ) { p ->
             LazyColumn(
                 Modifier.fillMaxSize().padding(p), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp),
@@ -169,7 +187,7 @@ class MainActivity : ComponentActivity() {
                         if (first == null) "No alarm set" else {
                             val m = (first - now + 59_999) / 60_000
                             val wait = if (m >= 60) "${m / 60} h ${m % 60} min" else "$m min"
-                            "First sound: ${day(first)} at ${Notes.time(this@MainActivity, first)}, in $wait"
+                            "Next: ${Notes.day(this@MainActivity, first)} at ${Notes.time(this@MainActivity, first)}, in $wait"
                         },
                         Modifier.padding(4.dp), style = MaterialTheme.typography.titleMedium)
                 }
@@ -212,10 +230,10 @@ class MainActivity : ComponentActivity() {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     val c = LocalContentColor.current.copy(alpha = if (a.enabled) 1f else .55f)
-                    val whenText = if (a.days.isEmpty()) up?.let(::day) ?: "Off" else Logic.dayNames(a.days)
+                    val whenText = if (a.days.isEmpty()) up?.let { Notes.day(this@MainActivity, it) } ?: "Off" else Logic.dayNames(a.days)
                     Text(clock(a), fontSize = 36.sp, color = c)
                     Text(listOf(a.label, whenText).filter { it.isNotBlank() }.joinToString(" · "), color = c)
-                    Text("Starts gently at ${clock(a, 2 * a.gapSec)}", color = c, style = MaterialTheme.typography.bodyMedium)
+                    Text(if (a.one) Sounds.describe(a) else "Three stages from ${clock(a, 2 * a.gapSec)}", color = c, style = MaterialTheme.typography.bodyMedium)
                     val skips = a.skip.filter { it >= LocalDate.now().toEpochDay() }.sorted().map(LocalDate::ofEpochDay)
                     if (skips.isNotEmpty()) Text("Skipping " + skips.joinToString {
                         "${it.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())} ${it.dayOfMonth}" }, color = c)
@@ -236,16 +254,26 @@ class MainActivity : ComponentActivity() {
         var label by remember { mutableStateOf(a0.label) }
         var days by remember { mutableStateOf(a0.days) }
         var gap by remember { mutableIntStateOf(a0.gapSec) }
+        var one by remember { mutableStateOf(a0.one) }
+        var sounds by remember { mutableStateOf(a0.sounds) }
+        var vibrate by remember { mutableStateOf(a0.vibrate) }
+        var snooze by remember { mutableIntStateOf(a0.snoozeMin) }
+        var choosing by remember { mutableStateOf<Int?>(null) }
+        DisposableEffect(Unit) { soundNote = ""; onDispose { picked = null; preview.stop() } }
         // A commitment's fixed instant stays only while its time is untouched.
         val keepsAt = a0.at > 0 && time.hour == a0.hour && time.minute == a0.minute && days.isEmpty()
         val a = a0.copy(
             label = label.trim(), hour = time.hour, minute = time.minute, days = days, gapSec = gap, enabled = true,
+            one = one, sounds = sounds, vibrate = vibrate, snoozeMin = snooze,
             at = if (keepsAt) a0.at else 0, skip = if (days == a0.days) a0.skip else emptySet())
+        choosing?.let { i ->
+            SoundDialog(a.sound(i), { k -> sounds = List(3) { if (it == i) k else a.sound(it) } }) { choosing = null }
+        }
         Scaffold(topBar = {
             TopAppBar({ Text(if (known) "Edit alarm" else "New alarm") },
                 navigationIcon = { TextButton({ draft = null }) { Text("Cancel") } },
                 actions = {
-                    TextButton({ Scheduler.save(this@MainActivity, a, "saved"); draft = null; tick++ }) { Text("Save", fontWeight = FontWeight.Bold) }
+                    TextButton({ Scheduler.save(this@MainActivity, a, "saved"); store.template = a; draft = null; tick++ }) { Text("Save", fontWeight = FontWeight.Bold) }
                 })
         }) { p ->
             Column(
@@ -254,17 +282,39 @@ class MainActivity : ComponentActivity() {
             ) {
                 Text("Up by", style = MaterialTheme.typography.titleMedium)
                 TimePicker(time, Modifier.align(Alignment.CenterHorizontally))
-                Text("Gentle at ${clock(a, 2 * gap)}, clearer at ${clock(a, gap)}, then ${if (store.spotify) "a song" else "the loud alarm"} at ${clock(a)}.")
+                Column {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(one, { one = true }, { Text("One sound") })
+                        FilterChip(!one, { one = false }, { Text("Three stages") })
+                    }
+                    for (i in (if (one) Logic.LAST else 0)..Logic.LAST)
+                        Row(Modifier.fillMaxWidth().clickable { choosing = i }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (one) "Sound" else clock(a, (Logic.LAST - i) * gap), Modifier.weight(1f))
+                            Text(Sounds.name(a.sound(i)), color = MaterialTheme.colorScheme.primary)
+                        }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Vibrate", Modifier.weight(1f)); Switch(vibrate, { vibrate = it })
+                    }
+                    if (a.sound(Logic.LAST) == Sounds.SILENT && !vibrate)
+                        Text("This alarm only lights up the screen. It won't wake you.", color = MaterialTheme.colorScheme.error)
+                    if (soundNote.isNotEmpty()) Text(soundNote, color = MaterialTheme.colorScheme.error)
+                }
                 Column {
                     Text("Repeat", style = MaterialTheme.typography.titleMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (d in 1..7) FilterChip(d in days, { days = if (d in days) days - d else days + d }, { Text(Logic.dayNames(setOf(d))) })
                     }
                 }
-                Column {
+                if (!one) Column {
                     Text("Minutes between stages", style = MaterialTheme.typography.titleMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (m in listOf(5, 10, 15, 20)) FilterChip(gap == m * 60, { gap = m * 60 }, { Text("$m") })
+                    }
+                }
+                Column {
+                    Text(if (one) "Snooze minutes" else "Snooze minutes, last stage", style = MaterialTheme.typography.titleMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (n in listOf(5, 10, 15, 20)) FilterChip(snooze == n, { snooze = n }, { Text("$n") })
                     }
                 }
                 OutlinedTextField(label, { label = it.take(60) }, Modifier.fillMaxWidth(), label = { Text("Label") }, singleLine = true)
@@ -273,6 +323,27 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /** Tapping a sound picks it and plays it, so choosing never means guessing. */
+    @Composable
+    private fun SoundDialog(now: String, pick: (String) -> Unit, close: () -> Unit) {
+        val shut = { preview.stop(); close() }
+        fun elsewhere(open: () -> Unit) { picked = pick; shut(); soundNote = ""; runCatching(open).onFailure { soundNote = "No app on this phone can pick that." } }
+        AlertDialog(shut, confirmButton = { TextButton(shut) { Text("Done") } }, title = { Text("Sound") }, text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                val own = if (now.startsWith("file:")) listOf(now) else emptyList()
+                val song = if (store.spotify) listOf(Sounds.SONG) else emptyList()
+                for (k in own + song + Sounds.BUILT_IN.keys + Sounds.SILENT)
+                    Row(Modifier.fillMaxWidth().clickable { pick(k); preview.play(k) }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(k == now, null, Modifier.padding(end = 12.dp, top = 12.dp, bottom = 12.dp)); Text(Sounds.name(k))
+                    }
+                TextButton({ elsewhere { pickTone.launch(Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
+                    .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+                    .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false).putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, false)) } }) { Text("Phone's alarm sounds…") }
+                TextButton({ elsewhere { pickFile.launch(arrayOf("audio/*")) } }) { Text("Audio file…") }
+            }
+        })
     }
 
     @Composable
@@ -285,14 +356,14 @@ class MainActivity : ComponentActivity() {
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             Column {
-                Text("Last stage", style = title)
-                Text(if (on) "A random song from Everyday Shuffle. If Spotify isn't playing within 8 seconds, the built-in alarm rings."
-                    else "The built-in loud alarm. Connect Spotify to wake up to a random song from Everyday Shuffle.")
+                Text("Spotify", style = title)
+                Text(if (on) "Connected. Pick \"Everyday Shuffle\" as an alarm's sound to wake up to a random song. If it isn't playing within 8 seconds, a built-in sound rings."
+                    else "Not connected. Alarms use the built-in sounds or your own.")
                 if (spotifyNote.isNotEmpty()) Text(spotifyNote, color = MaterialTheme.colorScheme.primary)
                 Row {
                     if (Spotify.installed(this@MainActivity)) Button({ connectSpotify() }) { Text(if (on) "Reconnect Spotify" else "Connect Spotify") }
                     else Text("Spotify isn't installed on this phone.")
-                    if (on) TextButton({ store.spotify = false; spotifyNote = ""; tick++ }) { Text("Use built-in alarm") }
+                    if (on) TextButton({ store.spotify = false; spotifyNote = ""; tick++ }) { Text("Disconnect") }
                 }
             }
             Column {
@@ -304,6 +375,11 @@ class MainActivity : ComponentActivity() {
                 Text("Test", style = title)
                 Text("Runs all three stages in under a minute: in 10, 30 and 50 seconds. Lock your phone after tapping.")
                 Button({ test() }) { Text("Start test alarm") }
+            }
+            Column {
+                Text("Quick settings", style = title)
+                Text("A button in your swipe-down panel that shows your next alarm and opens this app.")
+                Button({ addTile() }) { Text("Add button") }
             }
             TextButton(history) { Text("History") }
             Text("Version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall)

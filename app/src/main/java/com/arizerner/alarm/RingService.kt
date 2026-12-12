@@ -39,9 +39,11 @@ class RingService : Service() {
     private fun ring(id: String, stage: Int, upBy: Long) {
         val now = System.currentTimeMillis(); val cur = store.session; val a = store.alarm(id)
         val s = Session(id, upBy, stage, now + Logic.ringMs(stage, a?.gapSec ?: 900))
-        foreground(if (a != null && Logic.takesOver(cur, Ring(id, stage, now, upBy), now)) s else cur ?: s)   // owed to Android either way
+        val mute = a?.sound(stage) == Sounds.SILENT && cur?.let { store.alarm(it.alarmId)?.sound(it.stage) } != Sounds.SILENT
+        val mine = a != null && Logic.takesOver(cur, Ring(id, stage, now, upBy), now, mute)
+        foreground(if (mine) s else cur ?: s)   // owed to Android either way
         if (a == null) { store.log("due alarm $id no longer exists"); if (cur == null) quit(); return }
-        if (!Logic.takesOver(cur, Ring(id, stage, now, upBy), now)) {
+        if (!mine) {
             store.log("$id stage ${stage + 1} skipped: ${cur!!.alarmId} is further along")
             if (cur.ringUntil <= now) quit()
             return
@@ -51,7 +53,7 @@ class RingService : Service() {
         h.removeCallbacksAndMessages(null)
         wake?.let { if (it.isHeld) it.release() }
         wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "alarm:ring").apply { acquire(s.ringUntil - now + 60_000) }
-        sound.start(stage)
+        sound.start(stage, a)
         store.log("ringing $id stage ${stage + 1}")
         Scheduler.rearm(this, "ringing")
         h.postDelayed({ timedOut() }, s.ringUntil - now)
@@ -72,7 +74,7 @@ class RingService : Service() {
         val s = store.session ?: return quit()
         val now = System.currentTimeMillis(); val a = store.alarm(s.alarmId)
         val next = if (a == null) null else Logic.rings(a, s.upBy, now).firstOrNull { it.stage > s.stage }
-        store.session = s.copy(ringUntil = 0, snoozeUntil = if (next == null) now + Logic.LAST_SNOOZE else 0)
+        store.session = s.copy(ringUntil = 0, snoozeUntil = if (next == null) now + (a?.snoozeMin ?: 5) * 60_000L else 0)
         store.log("snoozed ${s.alarmId} stage ${s.stage + 1}"); ringing = false
         sound.stop(); Scheduler.rearm(this, "snoozed"); quit()
     }

@@ -8,11 +8,26 @@ import android.content.Context
 import android.content.Intent
 import android.os.PowerManager
 import android.text.format.DateFormat
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.TextStyle
 import java.util.Date
+import java.util.Locale
 
 object Notes {
     const val RING = 1
     fun time(c: Context, t: Long): String = DateFormat.getTimeFormat(c).format(Date(t))
+
+    fun day(c: Context, t: Long): String {
+        val d = Instant.ofEpochMilli(t).atZone(ZoneId.systemDefault()).toLocalDate()
+        return when (d.toEpochDay() - LocalDate.now().toEpochDay()) {
+            0L -> "Today"
+            1L -> "Tomorrow"
+            in 2L..6L -> d.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())
+            else -> DateFormat.getMediumDateFormat(c).format(Date(t))
+        }
+    }
 
     private fun nm(c: Context) = c.getSystemService(NotificationManager::class.java).also {
         it.createNotificationChannel(NotificationChannel("ring", "Ringing alarms", NotificationManager.IMPORTANCE_HIGH).apply {
@@ -38,7 +53,7 @@ object Notes {
 
     fun snoozeText(c: Context, a: Alarm?, s: Session): String {
         val next = if (s.stage < Logic.LAST && a != null) s.upBy - (Logic.LAST - s.stage - 1) * a.gapSec * 1000L else 0
-        return if (next > System.currentTimeMillis()) "Snooze until ${time(c, next)}" else "Snooze 5 min"
+        return if (next > System.currentTimeMillis()) "Snooze until ${time(c, next)}" else "Snooze ${a?.snoozeMin ?: 5} min"
     }
 
     /** Ari's own alarms never change silently, whatever asked for it. */

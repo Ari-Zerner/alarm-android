@@ -5,7 +5,6 @@ import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
-import android.net.Uri
 import android.os.CombinedVibration
 import android.os.Handler
 import android.os.Looper
@@ -42,36 +41,39 @@ class Sound(private val c: Context, private val store: Store) {
     private var run = 0                       // bumped on stop, so late callbacks from an old stage do nothing
     var playing = ""; private set             // for the log and the tests
 
-    fun start(stage: Int) {
+    fun start(stage: Int, a: Alarm) {
         stop(); val me = ++run
+        val key = a.sound(stage); val silent = key == Sounds.SILENT
+        if (a.vibrate) when {
+            stage == Logic.LAST -> vibrate(longArrayOf(0, 600, 400, 600, 1400), 255)
+            stage == 1 -> vibrate(longArrayOf(0, 250, 2750), if (silent) 200 else 120)
+            silent -> vibrate(longArrayOf(0, 200, 4800), 120)           // a gentle stage only vibrates when that's all it has
+        }
+        if (silent) { playing = if (a.vibrate) "vibrate" else "silent"; return }
         if (store.savedVolume < 0) store.savedVolume = am.getStreamVolume(AudioManager.STREAM_ALARM)
         val top = store.volume / 100f * floatArrayOf(.55f, .8f, 1f)[stage]
         runCatching { am.setStreamVolume(AudioManager.STREAM_ALARM,
             (am.getStreamMaxVolume(AudioManager.STREAM_ALARM) * top).toInt().coerceAtLeast(am.getStreamMinVolume(AudioManager.STREAM_ALARM) + 1), 0) }
             .onFailure { store.log("volume: $it") }
-        when (stage) {
-            0 -> builtIn(R.raw.gentle, "gentle", 90_000, .04f)
-            1 -> { builtIn(R.raw.clear, "clear", 30_000, .1f); vibrate(longArrayOf(0, 250, 2750), 120) }
-            else -> {
-                vibrate(longArrayOf(0, 600, 400, 600, 1400), 255)
-                if (store.spotify && unlocked()) song(me) else loud("no Spotify")
-            }
-        }
+        val ramp = if (key == "loud") 10_000L else longArrayOf(90_000, 30_000, 30_000)[stage]
+        val from = if (key == "loud") .3f else floatArrayOf(.04f, .1f, .1f)[stage]
+        if (key != Sounds.SONG) play(key, ramp, from)
+        else if (store.spotify && unlocked()) song(me) else standIn("no Spotify")
     }
 
     private fun unlocked() = c.getSystemService(android.os.UserManager::class.java).isUserUnlocked
 
-    private fun loud(why: String) { store.log("built-in alarm: $why"); builtIn(R.raw.loud, "loud", 10_000, .3f) }
+    private fun standIn(why: String) { store.log("built-in alarm: $why"); play(Sounds.STAND_IN, 10_000, .3f) }
 
     private fun song(me: Int) {
         playing = "connecting"
-        h.postDelayed({ if (me == run && playing == "connecting") loud("Spotify took over 8 s") }, 8_000)
+        h.postDelayed({ if (me == run && playing == "connecting") standIn("Spotify took over 8 s") }, 8_000)
         Spotify.connect(c, false) { r, err ->
             if (me != run) { r?.let { SpotifyAppRemote.disconnect(it) }; return@connect }
-            if (r == null) { store.log("Spotify: $err"); if (playing == "connecting") loud("Spotify failed"); return@connect }
+            if (r == null) { store.log("Spotify: $err"); if (playing == "connecting") standIn("Spotify failed"); return@connect }
             remote = r
             if (playing != "connecting") return@connect                 // too late, the built-in alarm is on
-            val fail = { t: Throwable -> if (me == run && playing != "loud") { store.log("Spotify: $t"); loud("Spotify failed") } }
+            val fail = { t: Throwable -> if (me == run && playing != Sounds.STAND_IN) { store.log("Spotify: $t"); standIn("Spotify failed") } }
             r.playerApi.setShuffle(true).setResultCallback {
                 if (me == run) r.playerApi.play(store.playlist, PlayerApi.StreamType.ALARM).setErrorCallback(fail)
             }.setErrorCallback(fail)
@@ -99,18 +101,16 @@ class Sound(private val c: Context, private val store: Store) {
     private fun watch(me: Int, silent: Int) {
         if (me != run || playing != "spotify") return
         val n = if (heard()) 0 else silent + 1
-        if (n >= 4) return loud("Spotify went quiet")
+        if (n >= 4) return standIn("Spotify went quiet")
         h.postDelayed({ watch(me, n) }, 2_000)
     }
 
-    private val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
-
-    private fun builtIn(res: Int, name: String, rampMs: Long, from: Float) {
+    private fun play(key: String, rampMs: Long, from: Float) {
         remote?.let { r -> runCatching { r.playerApi.pause() } }
-        val me = run; playing = name
-        val m = open { c.resources.openRawResourceFd(res).use { f -> setDataSource(f.fileDescriptor, f.startOffset, f.length) } }
-            ?: open { setDataSource(c, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)) }
-            ?: open { setDataSource(c, Uri.parse("content://settings/system/ringtone")) }
+        val me = run; playing = key.substringBefore(':')
+        val bad = { t: Throwable -> store.log("sound $playing: $t") }
+        val m = Sounds.open(c, key, bad) ?: Sounds.open(c, Sounds.STAND_IN, bad)?.also { playing = Sounds.STAND_IN }
+            ?: Sounds.open(c, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM), bad)
         if (m == null) { playing = "vibration"; store.log("no sound could play"); return vibrate(longArrayOf(0, 900, 300), 255) }
         mp = m; m.setVolume(from, from); m.start()
         val t0 = System.currentTimeMillis()
@@ -122,12 +122,6 @@ class Sound(private val c: Context, private val store: Store) {
             if (f < 1) h.postDelayed(::ramp, 250)
         }
         ramp()
-    }
-
-    private fun open(src: MediaPlayer.() -> Unit): MediaPlayer? {
-        val m = MediaPlayer()
-        return runCatching { m.setAudioAttributes(attrs); m.src(); m.isLooping = true; m.prepare(); m }
-            .onFailure { store.log("sound: $it"); m.release() }.getOrNull()
     }
 
     private fun vibrate(pattern: LongArray, strength: Int) = runCatching {

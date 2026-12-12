@@ -29,6 +29,11 @@ class Store(ctx: Context) {
             }).commit()
         }
 
+    /** The last alarm Ari saved by hand: a new one starts with its sounds and stages. */
+    var template: Alarm
+        get() = p.getString("template", null)?.let { runCatching { read(JSONObject(it)) }.getOrNull() } ?: Alarm("")
+        set(v) { p.edit().putString("template", json(v).toString()).commit() }
+
     /** Request keys of the alarms handed to Android, so a change can cancel the old ones. */
     var armed: Set<String>
         get() = p.getStringSet("armed", emptySet())!!.toSet()
@@ -66,10 +71,12 @@ class Store(ctx: Context) {
         private val lock = Any()
         fun json(a: Alarm): JSONObject = JSONObject().put("id", a.id).put("label", a.label).put("h", a.hour).put("m", a.minute)
             .put("days", JSONArray(a.days.sorted())).put("at", a.at).put("on", a.enabled).put("gap", a.gapSec).put("src", a.source).put("handled", a.handled)
-            .put("skip", JSONArray(a.skip.sorted()))
+            .put("skip", JSONArray(a.skip.sorted())).put("one", a.one).put("sounds", JSONArray(a.sounds)).put("vib", a.vibrate).put("snooze", a.snoozeMin)
         fun read(o: JSONObject) = Alarm(o.getString("id"), o.optString("label"), o.getInt("h"), o.getInt("m"),
             o.getJSONArray("days").let { d -> (0 until d.length()).map(d::getInt).toSet() }, o.optLong("at"), o.getBoolean("on"),
             o.optInt("gap", 900), o.optString("src", "ari"), o.optLong("handled"),
-            o.optJSONArray("skip")?.let { d -> (0 until d.length()).map(d::getLong).toSet() } ?: emptySet())
+            o.optJSONArray("skip")?.let { d -> (0 until d.length()).map(d::getLong).toSet() } ?: emptySet(),
+            o.optBoolean("one"), o.optJSONArray("sounds")?.let { d -> (0 until d.length()).map(d::getString) } ?: Sounds.DEFAULT,
+            o.optBoolean("vib", true), o.optInt("snooze", 5))
     }
 }
