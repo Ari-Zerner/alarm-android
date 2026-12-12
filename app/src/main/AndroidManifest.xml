@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <queries>
+        <package android:name="com.arizerner.keel" />
+        <package android:name="com.spotify.music" />
+    </queries>
+
+    <application android:label="Alarm" android:icon="@mipmap/ic_launcher" android:theme="@style/App"
+        android:allowBackup="true" android:supportsRtl="true">
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- Keel's "Set alarm" cards (Ari taps Set in the Keel app). Any other caller only opens the editor, prefilled. -->
+        <activity android:name=".KeelActivity" android:exported="true" android:theme="@style/Invisible" android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="com.arizerner.alarm.SET" />
+                <action android:name="com.arizerner.alarm.REMOVE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".RingActivity" android:exported="false" android:launchMode="singleInstance"
+            android:showWhenLocked="true" android:turnScreenOn="true" android:excludeFromRecents="true"
+            android:taskAffinity="com.arizerner.alarm.ring" android:directBootAware="true" android:theme="@style/Ring" />
+        <service android:name=".RingService" android:exported="false" android:directBootAware="true"
+            android:foregroundServiceType="systemExempted" />
+        <receiver android:name=".StageReceiver" android:exported="false" android:directBootAware="true" />
+        <receiver android:name=".RearmReceiver" android:exported="true" android:directBootAware="true">
+            <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <!-- Read-only list of alarms; the provider itself only answers the Keel app (checked by signing key). -->
+        <provider android:name=".AlarmProvider" android:authorities="com.arizerner.alarm.alarms" android:exported="true" />
+    </application>
+</manifest>

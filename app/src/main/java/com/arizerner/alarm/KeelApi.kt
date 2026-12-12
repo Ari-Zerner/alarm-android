@@ -1,0 +1,147 @@
+package com.arizerner.alarm
+
+import android.app.Activity
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.net.Uri
+import android.os.Binder
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import java.time.Instant
+import java.time.ZoneId
+import java.util.concurrent.Callable
+import java.util.concurrent.FutureTask
+
+/** The only way Keel reaches this app: through the Keel app on this phone, recognised by its signing key. */
+object KeelApi {
+    private const val KEEL = "com.arizerner.keel"
+    private const val CERT = "eced8cc0a9b5e2b36b500c6c27a0fe84ba86ccc5cfdc4749cc53986f9b469e58"
+    private val ID = Regex("[a-z0-9-]{1,40}")
+
+    class Bad(m: String) : Exception(m)
+
+    fun isKeel(c: Context, pkg: String?) = pkg == KEEL && runCatching {
+        val cert = CERT.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        c.packageManager.hasSigningCertificate(KEEL, cert, PackageManager.CERT_INPUT_SHA256)
+    }.getOrDefault(false)
+
+    /** Builds the alarm a request describes, starting from the existing one with that id. Throws Bad with a readable reason. */
+    fun parse(c: Context, b: Bundle): Alarm {
+        val id = b.getString("id") ?: throw Bad("No alarm id")
+        if (!ID.matches(id)) throw Bad("Bad alarm id")
+        val old = Store(c).alarm(id)
+        if (old == null && !b.containsKey("at") && !b.containsKey("time")) throw Bad("That alarm doesn't exist")
+        var a = old ?: Alarm(id, source = "keel")
+        b.getString("label")?.let { a = a.copy(label = it.take(60)) }
+        b.getString("time")?.let {
+            val m = Regex("(\\d\\d):(\\d\\d)").matchEntire(it) ?: throw Bad("Bad time")
+            val hour = m.groupValues[1].toInt()
+            val minute = m.groupValues[2].toInt()
+            if (hour > 23 || minute > 59) throw Bad("Bad time")
+            a = a.copy(hour = hour, minute = minute, at = 0)
+        }
+        if (b.containsKey("at")) {
+            val at = b.getLong("at")
+            if (at <= System.currentTimeMillis()) throw Bad("That time has already passed")
+            val z = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault())
+            a = a.copy(at = at, days = emptySet(), hour = z.hour, minute = z.minute)
+        }
+        b.getIntArray("days")?.let { d ->
+            if (d.any { it !in 1..7 }) throw Bad("Bad days")
+            a = a.copy(days = d.toSet())
+        }
+        b.getLongArray("skip")?.let { a = a.copy(skip = it.toSet()) }
+        if (b.containsKey("gap")) {
+            val gap = b.getInt("gap")
+            if (gap !in 1..60) throw Bad("Bad gap")
+            a = a.copy(gapSec = gap * 60)
+        }
+        return a.copy(enabled = b.getBoolean("enabled", true))
+    }
+
+    /** Applies a request and answers with what's now true on the phone, not with what was asked. Main thread. */
+    fun apply(c: Context, op: String, b: Bundle): Bundle = try {
+        val id = b.getString("id") ?: throw Bad("No alarm id")
+        if (op == "remove") {
+            if (Store(c).alarm(id) == null) throw Bad("That alarm doesn't exist")
+            Scheduler.delete(c, id, "Keel removed $id")
+            result(true, 0, "Removed")
+        } else {
+            Scheduler.save(c, parse(c, b), "Keel set $id")
+            val saved = Store(c).alarm(id) ?: throw Bad("Couldn't save it")
+            val up = if (saved.enabled) Logic.next(saved, System.currentTimeMillis(), ZoneId.systemDefault()).upBy else null
+            if (saved.enabled && (up == null || Store(c).armed.none { it.startsWith("$id/") })) throw Bad("Android didn't accept it")
+            result(true, up ?: 0, if (up == null) "Turned off" else "Up by ${Notes.time(c, up)}")
+        }
+    } catch (e: Bad) {
+        result(false, 0, e.message!!)
+    } catch (e: Exception) {
+        Store(c).log("Keel request failed: $e")
+        result(false, 0, "The alarm app hit an error")
+    }
+
+    private fun result(ok: Boolean, next: Long, m: String) = Bundle().apply {
+        putBoolean("ok", ok); putLong("next", next); putString("message", m)
+    }
+}
+
+class KeelActivity : Activity() {
+    override fun onCreate(s: Bundle?) {
+        super.onCreate(s)
+        val b = intent.extras ?: Bundle()
+        if (KeelApi.isKeel(this, callingPackage)) {
+            val r = KeelApi.apply(this, if (intent.action == "com.arizerner.alarm.REMOVE") "remove" else "set", b)
+            setResult(if (r.getBoolean("ok")) RESULT_OK else RESULT_CANCELED, Intent().putExtras(r))
+        } else {
+            setResult(RESULT_CANCELED, Intent().putExtra("message", "Not from Keel; opened for you to save"))
+            if (intent.action == "com.arizerner.alarm.SET") runCatching {
+                val a = KeelApi.parse(this, b).copy(id = newId(), source = "ari")
+                startActivity(Intent(this, MainActivity::class.java).putExtra("draft", Store.json(a).toString()))
+            }
+        }
+        finish()
+    }
+}
+
+class AlarmProvider : ContentProvider() {
+    override fun onCreate() = true
+
+    private fun check() {
+        if (!KeelApi.isKeel(context!!, callingPackage)) throw SecurityException("Only Keel may use this")
+    }
+
+    override fun query(u: Uri, p: Array<String>?, s: String?, sa: Array<String>?, o: String?): Cursor {
+        check()
+        val now = System.currentTimeMillis()
+        val z = ZoneId.systemDefault()
+        val out = MatrixCursor(arrayOf("id", "label", "hour", "minute", "days", "at", "enabled", "next", "source", "gap", "skip"))
+        for (a in Store(context!!).alarms) out.addRow(arrayOf<Any>(
+            a.id, a.label, a.hour, a.minute, a.days.sorted().joinToString(","), a.at, if (a.enabled) 1 else 0,
+            if (a.enabled) Logic.next(a, now, z).upBy ?: 0L else 0L, a.source, a.gapSec / 60, a.skip.joinToString(",")))
+        return out
+    }
+
+    override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
+        check()
+        if (method != "set" && method != "remove") return null
+        val t = FutureTask(Callable { KeelApi.apply(context!!, method, extras ?: Bundle()) })
+        val id = Binder.clearCallingIdentity()
+        try {
+            if (Looper.myLooper() == Looper.getMainLooper()) t.run() else Handler(Looper.getMainLooper()).post(t)
+            return t.get()
+        } finally { Binder.restoreCallingIdentity(id) }
+    }
+
+    override fun getType(u: Uri): String? = null
+    override fun insert(u: Uri, v: ContentValues?): Uri? = null
+    override fun delete(u: Uri, s: String?, a: Array<String>?) = 0
+    override fun update(u: Uri, v: ContentValues?, s: String?, a: Array<String>?) = 0
+}
+
+fun newId() = "a" + System.currentTimeMillis().toString(36)

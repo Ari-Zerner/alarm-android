@@ -1,0 +1,91 @@
+#!/bin/bash
+# Runs on GitHub's throwaway Android emulator only. Drives the real app: screen off and dozing, snooze, "I'm up", its process
+# killed, the app updated and the emulator restarted mid-alarm. Usage: e2e.sh APK OUTDIR
+set -uo pipefail
+APK=$1; OUT=$2; mkdir -p "$OUT"; PKG=com.arizerner.alarm; FAILED=0
+case "$(adb get-serialno)" in emulator-*) ;; *) echo "not an emulator, refusing" >&2; exit 2 ;; esac
+
+d() { adb shell am broadcast --include-stopped-packages -n $PKG/.DebugReceiver "$@" | grep -o 'data=".*"'; }
+state() { d --es op dump; }
+shot() { adb exec-out screencap -p > "$OUT/$1.png"; }
+ok() { echo "ok   $1"; }
+bad() { echo "FAIL $1"; FAILED=1; }
+# want NAME PATTERN SECONDS: the state matches within that time. never: it doesn't match throughout.
+want() { local k s=""; for ((k = 0; k < $3; k++)); do s=$(state); [[ $s =~ $2 ]] && { ok "$1"; return; }; sleep 1; done; bad "$1: $s"; }
+never() { local k s=""; for ((k = 0; k < $3; k++)); do s=$(state); [[ $s =~ $2 ]] && { bad "$1: $s"; return; }; sleep 1; done; ok "$1"; }
+check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
+clean() { d --es op up >/dev/null; d --es op delete >/dev/null; d --es op delete --es id u >/dev/null; sleep 1; }
+booted() { adb wait-for-device; until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 2; done; }
+restart() { adb reboot; sleep 5; booted; }
+vol() { adb shell cmd media_session volume --stream 4 --get | grep -o 'volume is [0-9]*'; }
+nextalarm() { adb shell dumpsys alarm | grep -A2 'Next alarm clock' | head -3; }
+
+adb install -r "$APK" >/dev/null
+adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS
+adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 4; shot main
+
+echo "== three stages, phone dozing"
+VOL=$(vol)
+adb shell input keyevent KEYCODE_SLEEP; adb shell dumpsys battery unplug; adb shell dumpsys deviceidle force-idle | tail -1
+d --es op set --ei in 70 --ei gap 25 >/dev/null
+check "Android lists it as the next alarm clock" '[ -n "$(nextalarm)" ]'
+want "stage 1 rings" 'ringing=true playing=gentle stage=0' 40
+check "it plays on the alarm channel" 'adb shell dumpsys audio | grep state:started | grep -q USAGE_ALARM'
+check "the screen came on" 'adb shell dumpsys power | grep -q mWakefulness=Awake'
+check "with the alarm showing" 'adb shell dumpsys activity activities | grep -q "ResumedActivity.*RingActivity"'
+shot stage1
+want "stage 1 goes quiet by itself" 'ringing=false playing= stage=0' 30
+want "stage 2 rings" 'ringing=true playing=clear stage=1' 30; shot stage2
+want "stage 3 rings" 'ringing=true playing=loud stage=2' 40; shot stage3
+never "stage 3 keeps ringing" 'ringing=false' 20
+d --es op up >/dev/null; want "I'm up stops everything" 'ringing=false playing= stage=null .*armed=\[\]' 5
+check "alarm volume is put back" '[ "$VOL" = "$(vol)" ]'
+adb shell dumpsys deviceidle unforce >/dev/null; adb shell dumpsys battery reset; clean
+
+echo "== snooze and I'm up"
+d --es op set --ei in 50 --ei gap 20 >/dev/null; want "rings" 'ringing=true.*stage=0' 25
+d --es op snooze >/dev/null; want "snooze is quiet" 'ringing=false playing= stage=0' 3
+want "the next stage still comes" 'ringing=true playing=clear stage=1' 25
+d --es op up >/dev/null; never "I'm up cancels the last stage" 'ringing=true' 30; clean
+d --es op set --ei in 5 --ei gap 60 >/dev/null; want "last stage" 'ringing=true playing=loud' 12
+d --es op snooze >/dev/null; want "the last snooze is armed" 'ringing=false.*snoozed=true armed=\[t/snooze\]' 3; clean
+
+echo "== two alarms at once"
+d --es op set --es id u --ei in 70 --ei gap 30 >/dev/null; d --es op set --ei in 8 --ei gap 60 >/dev/null
+want "first alarm's last stage" 'ringing=true playing=loud stage=2 id=t' 15; sleep 12
+want "the other's gentle stage doesn't interrupt it" 'ringing=true playing=loud stage=2 id=t' 3
+d --es op up >/dev/null; want "one I'm up answers both" 'stage=null .*armed=\[\]' 5; clean
+
+echo "== process killed while ringing"
+d --es op set --ei in 5 --ei gap 60 >/dev/null; want "rings" 'ringing=true playing=loud' 12
+adb shell run-as $PKG kill -9 "$(adb shell pidof $PKG)"; sleep 3
+want "rings again" 'ringing=true playing=loud stage=2' 40; clean
+
+echo "== app updated while ringing"
+d --es op set --ei in 5 --ei gap 60 >/dev/null; want "rings" 'ringing=true playing=loud' 12
+adb install -r "$APK" >/dev/null; want "rings again after the update" 'ringing=true playing=loud stage=2' 25; clean
+
+echo "== time zone"
+adb shell cmd alarm set-timezone Asia/Tokyo; d --es op daily --ei h 7 >/dev/null; sleep 1; A=$(nextalarm)
+adb shell cmd alarm set-timezone America/Los_Angeles; sleep 3; B=$(nextalarm)
+check "a routine alarm moves with the zone" '[ "$A" != "$B" ]'; clean
+
+echo "== Spotify missing"
+d --es op spotify >/dev/null; d --es op set --ei in 5 --ei gap 60 >/dev/null
+want "the built-in alarm takes over" 'ringing=true playing=loud' 20; clean
+
+echo "== restarted, with a PIN: rings before the first unlock"
+adb shell locksettings set-pin 1234
+d --es op set --ei in 170 --ei gap 30 >/dev/null; restart
+check "still locked" 'adb shell dumpsys user | grep -q RUNNING_LOCKED'
+want "an early stage rings" 'ringing=true playing=(gentle|clear)' 170; shot locked
+want "the last stage rings" 'ringing=true playing=loud stage=2' 80; clean
+
+echo "== phone off at the time"
+d --es op set --ei in 12 --ei gap 3 >/dev/null; restart
+want "rings on coming back" 'ringing=true playing=loud stage=2' 60; clean
+adb shell locksettings clear --old 1234
+
+adb shell run-as $PKG cat /data/user_de/0/$PKG/files/log.txt > "$OUT/app-log.txt" 2>&1
+adb logcat -d -b crash > "$OUT/crash.txt"; check "no crashes" '! grep -q "$PKG" "$OUT/crash.txt"'
+exit $FAILED

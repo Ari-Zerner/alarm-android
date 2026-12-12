@@ -1,0 +1,8 @@
+<resources>
+    <color name="sunrise">#E8730C</color>
+    <style name="App" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Invisible" parent="android:Theme.Translucent.NoTitleBar" />
+    <style name="Ring" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>

@@ -1,0 +1,66 @@
+package com.arizerner.alarm
+
+import android.content.Context
+import android.util.Log
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.time.LocalDateTime
+
+/** Alarms, the current session and settings, in device-protected storage so they're readable before the first unlock. */
+class Store(ctx: Context) {
+    private val c = ctx.applicationContext.createDeviceProtectedStorageContext()
+    private val p = c.getSharedPreferences("alarms", Context.MODE_PRIVATE)
+
+    var alarms: List<Alarm>
+        get() = JSONArray(p.getString("alarms", "[]")).let { a -> (0 until a.length()).map { read(a.getJSONObject(it)) } }
+        set(v) { p.edit().putString("alarms", JSONArray(v.map(::json)).toString()).commit() }
+
+    var session: Session?
+        get() = p.getString("session", null)?.let {
+            JSONObject(it).run { Session(getString("id"), getLong("upBy"), getInt("stage"), getLong("ringUntil"), getLong("snooze")) }
+        }
+        set(v) {
+            p.edit().putString("session", v?.run {
+                JSONObject().put("id", alarmId).put("upBy", upBy).put("stage", stage).put("ringUntil", ringUntil).put("snooze", snoozeUntil).toString()
+            }).commit()
+        }
+
+    /** Request keys of the alarms handed to Android, so a change can cancel the old ones. */
+    var armed: Set<String>
+        get() = p.getStringSet("armed", emptySet())!!.toSet()
+        set(v) { p.edit().putStringSet("armed", v).commit() }
+
+    /** The alarm volume before a ring raised it; -1 = not changed. Kept here so a crash can't leave it changed. */
+    var savedVolume: Int get() = p.getInt("vol", -1); set(v) { p.edit().putInt("vol", v).commit() }
+    var volume: Int get() = p.getInt("volume", 100); set(v) { p.edit().putInt("volume", v).commit() }
+    var spotify: Boolean get() = p.getBoolean("spotify", false); set(v) { p.edit().putBoolean("spotify", v).commit() }
+    var playlist: String get() = p.getString("playlist", EVERYDAY_SHUFFLE)!!; set(v) { p.edit().putString("playlist", v).commit() }
+
+    fun alarm(id: String) = alarms.find { it.id == id }
+    fun put(a: Alarm) { val l = alarms; alarms = if (l.any { it.id == a.id }) l.map { if (it.id == a.id) a else it } else l + a }
+    fun remove(id: String) { alarms = alarms.filter { it.id != id } }
+
+    private val logFile = File(c.filesDir, "log.txt")
+    fun log(s: String) = synchronized(lock) {
+        Log.i("KeelAlarm", s)
+        runCatching {
+            if (logFile.length() > 200_000) logFile.writeText(logFile.readLines().takeLast(800).joinToString("\n", postfix = "\n"))
+            logFile.appendText("${LocalDateTime.now().withNano(0)} $s\n")
+        }
+        Unit
+    }
+    fun history(): List<String> = runCatching { logFile.readLines().takeLast(300).reversed() }.getOrDefault(emptyList())
+
+    companion object {
+        const val EVERYDAY_SHUFFLE = "spotify:playlist:12y8LwAIfseptLQtxj90zE"
+        private val lock = Any()
+        fun json(a: Alarm): JSONObject = JSONObject().put("id", a.id).put("label", a.label).put("h", a.hour).put("m", a.minute)
+            .put("days", JSONArray(a.days.sorted())).put("at", a.at).put("on", a.enabled).put("gap", a.gapSec).put("src", a.source).put("handled", a.handled)
+            .put("skip", JSONArray(a.skip.sorted()))
+        fun read(o: JSONObject) = Alarm(o.getString("id"), o.optString("label"), o.getInt("h"), o.getInt("m"),
+            o.getJSONArray("days").let { d -> (0 until d.length()).map(d::getInt).toSet() }, o.optLong("at"), o.getBoolean("on"),
+            o.optInt("gap", 900), o.optString("src", "ari"), o.optLong("handled"),
+            o.optJSONArray("skip")?.let { d -> (0 until d.length()).map(d::getLong).toSet() } ?: emptySet())
+    }
+}
