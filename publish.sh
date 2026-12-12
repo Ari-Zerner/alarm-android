@@ -9,4 +9,4 @@ R=${1:-$(gh run list -R $REPO -L 1 --status success --json databaseId -q '.[0].d
 APK=$(./sign.sh "$R" | tail -1); N=$(gh run view "$R" -R $REPO --json number -q .number)
 J=$(mktemp); trap 'rm -f "$J"' EXIT; F=$(dirname "$APK")/Alarm-0.1.$N.apk; cp "$APK" "$F"
 printf '{"versionCode": %s, "versionName": "0.1.%s", "url": "https://download.arizerner.com/alarm/android/Alarm-0.1.%s.apk"}\n' "$N" "$N" "$N" > "$J"
-app-download publish alarm --apk "$F" --latest "$J" --from "${FROM:-scratch-alarm}"
+app-download publish alarm --apk "$F" --latest "$J" --from "${FROM:-alarm}"
