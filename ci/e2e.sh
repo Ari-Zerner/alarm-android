@@ -75,7 +75,7 @@ want "it's set" 'armed=\[[^]]+\] alarms=\[a[a-z0-9]*:true\]' 5; clean
 
 echo "== one sound"
 d --es op set --ei in 40 --ei gap 10 --ez one true --es sound gentle >/dev/null; want "only the alarm itself is armed" 'armed=\[t/2\]' 3
-never "nothing rings early" 'ringing=true' 10; want "it rings with its own sound" 'ringing=true playing=gentle stage=2' 25
+never "nothing rings early" 'ringing=true' 10; want "it rings with its own sound" 'ringing=true playing=gentle stage=2' 60
 d --es op snooze >/dev/null; want "snooze" 'ringing=false.*snoozed=true' 3; clean
 
 echo "== vibrate only, and silent"
@@ -94,7 +94,7 @@ d --es op set --ei in 5 --ez one true --es sound copy >/dev/null; want "a copied
 d --es op set --ei in 5 --ez one true --es sound gone >/dev/null; want "a lost file falls back to a built-in sound" 'ringing=true playing=bright' 15; clean
 
 echo "== three stages, phone dozing"
-VOL=$(vol)
+VOL=$(vol); SEEN=$(applog | wc -l)
 adb shell input keyevent KEYCODE_SLEEP; adb shell dumpsys battery unplug; adb shell dumpsys deviceidle force-idle | tail -1
 d --es op set --ei in 150 --ei gap 60 >/dev/null
 check "Android lists it as the next alarm clock" '[ -n "$(nextalarm)" ]'
@@ -106,7 +106,7 @@ shot stage1
 want "stage 2 rings" 'ringing=true playing=clear stage=1' 60; sleep 2; shot stage2
 want "stage 3 rings" 'ringing=true playing=bright stage=2' 60; sleep 2; shot stage3
 # The quiet between stages is short here and polling a dozing phone is slow, so the app's own log is the witness.
-check "each stage rang, went quiet, and led to the next" '[ "$(applog | grep -oE "(ringing|unanswered:?) t stage [123]" | tr "\n" " ")" = "ringing t stage 1 unanswered: t stage 1 ringing t stage 2 unanswered: t stage 2 ringing t stage 3 " ]'
+check "each stage rang, went quiet, and led to the next" '[ "$(applog | tail -n +$((SEEN + 1)) | grep -oE "(ringing|unanswered:?) t stage [123]" | tr "\n" " ")" = "ringing t stage 1 unanswered: t stage 1 ringing t stage 2 unanswered: t stage 2 ringing t stage 3 " ]'
 never "stage 3 keeps ringing" 'ringing=false' 20
 d --es op up >/dev/null; want "I'm up stops everything" 'ringing=false playing= stage=null .*armed=\[\]' 5
 check "alarm volume is put back" '[ "$VOL" = "$(vol)" ]'
