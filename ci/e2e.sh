@@ -18,25 +18,30 @@ clean() { d --es op up >/dev/null; d --es op delete >/dev/null; d --es op delete
 booted() { adb wait-for-device; until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 2; done; }
 restart() { adb reboot; sleep 5; booted; }
 vol() { adb shell cmd media_session volume --stream 4 --get | grep -o 'volume is [0-9]*'; }
+applog() { adb shell run-as $PKG cat /data/user_de/0/$PKG/files/log.txt; }
 nextalarm() { adb shell dumpsys alarm | grep -A2 'Next alarm clock' | head -3; }
 
 adb install -r "$APK" >/dev/null
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS
 adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 4; shot main
+adb shell input tap 896 2155; sleep 2; shot editor; adb shell input keyevent KEYCODE_BACK; sleep 1
+adb shell input tap 966 146; sleep 2; shot settings; adb shell input keyevent KEYCODE_BACK; sleep 1
+adb shell cmd uimode night yes; sleep 2; d --es op daily --ei h 7 >/dev/null; sleep 6; shot dark; adb shell cmd uimode night no; clean
 
 echo "== three stages, phone dozing"
 VOL=$(vol)
 adb shell input keyevent KEYCODE_SLEEP; adb shell dumpsys battery unplug; adb shell dumpsys deviceidle force-idle | tail -1
-d --es op set --ei in 70 --ei gap 25 >/dev/null
+d --es op set --ei in 150 --ei gap 60 >/dev/null
 check "Android lists it as the next alarm clock" '[ -n "$(nextalarm)" ]'
-want "stage 1 rings" 'ringing=true playing=gentle stage=0' 40
+want "stage 1 rings" 'ringing=true playing=gentle stage=0' 60; sleep 2
 check "it plays on the alarm channel" 'adb shell dumpsys audio | grep state:started | grep -q USAGE_ALARM'
 check "the screen came on" 'adb shell dumpsys power | grep -q mWakefulness=Awake'
 check "with the alarm showing" 'adb shell dumpsys activity activities | grep -q "ResumedActivity.*RingActivity"'
 shot stage1
-want "stage 1 goes quiet by itself" 'ringing=false playing= stage=0' 30
-want "stage 2 rings" 'ringing=true playing=clear stage=1' 30; shot stage2
-want "stage 3 rings" 'ringing=true playing=loud stage=2' 40; shot stage3
+want "stage 2 rings" 'ringing=true playing=clear stage=1' 60; sleep 2; shot stage2
+want "stage 3 rings" 'ringing=true playing=loud stage=2' 60; sleep 2; shot stage3
+# The quiet between stages is short here and polling a dozing phone is slow, so the app's own log is the witness.
+check "each stage rang, went quiet, and led to the next" '[ "$(applog | grep -oE "(ringing|unanswered:?) t stage [123]" | tr "\n" " ")" = "ringing t stage 1 unanswered: t stage 1 ringing t stage 2 unanswered: t stage 2 ringing t stage 3 " ]'
 never "stage 3 keeps ringing" 'ringing=false' 20
 d --es op up >/dev/null; want "I'm up stops everything" 'ringing=false playing= stage=null .*armed=\[\]' 5
 check "alarm volume is put back" '[ "$VOL" = "$(vol)" ]'
@@ -87,7 +92,8 @@ echo "== restarted, with a PIN: rings before the first unlock"
 adb shell locksettings set-pin 1234
 d --es op set --ei in 170 --ei gap 30 >/dev/null; restart
 check "still locked" 'adb shell dumpsys user | grep -q RUNNING_LOCKED'
-want "an early stage rings" 'ringing=true playing=(gentle|clear)' 170; shot locked
+want "an early stage rings" 'ringing=true playing=(gentle|clear)' 170; sleep 5
+check "the alarm screen is up before the first unlock" 'adb shell dumpsys activity activities | grep -q "ResumedActivity.*RingActivity"'; shot locked
 want "the last stage rings" 'ringing=true playing=loud stage=2' 80; clean
 
 echo "== phone off at the time"

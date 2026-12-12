@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -28,7 +29,7 @@ class RingActivity : ComponentActivity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        enableEdgeToEdge()
+        enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))      // light icons: the sky is never pale up there
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val store = Store(this)
         RingService.onChange = { tick++ }
@@ -51,6 +52,10 @@ class RingActivity : ComponentActivity() {
             BackHandler { }                                  // only the buttons answer an alarm
         }
     }
+
+    override fun onResume() { super.onResume(); showing = true }
+    override fun onPause() { showing = false; super.onPause() }
+    companion object { @Volatile var showing = false }
 
     override fun onDestroy() {
         RingService.onChange = null

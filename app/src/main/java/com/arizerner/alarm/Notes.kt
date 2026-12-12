@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.PowerManager
 import android.text.format.DateFormat
 import java.util.Date
 
@@ -16,6 +17,7 @@ object Notes {
     private fun nm(c: Context) = c.getSystemService(NotificationManager::class.java).also {
         it.createNotificationChannel(NotificationChannel("ring", "Ringing alarms", NotificationManager.IMPORTANCE_HIGH).apply {
             setSound(null, null); enableVibration(false); setBypassDnd(true); lockscreenVisibility = Notification.VISIBILITY_PUBLIC })
+        it.createNotificationChannel(NotificationChannel("shown", "Alarm already on screen", NotificationManager.IMPORTANCE_LOW))
         it.createNotificationChannel(NotificationChannel("info", "Missed and changed alarms", NotificationManager.IMPORTANCE_DEFAULT))
     }
 
@@ -23,11 +25,13 @@ object Notes {
         nm(c)
         val full = PendingIntent.getActivity(c, 2, Intent(c, RingActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
         fun act(name: String) = PendingIntent.getService(c, name.hashCode(), Intent(c, RingService::class.java).setAction(name), PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(c, "ring").setSmallIcon(R.drawable.ic_note).setCategory(Notification.CATEGORY_ALARM)
+        // With the alarm screen already up, a pop-up would only cover it.
+        val shown = RingActivity.showing && c.getSystemService(PowerManager::class.java).isInteractive
+        return Notification.Builder(c, if (shown) "shown" else "ring").setSmallIcon(R.drawable.ic_note).setCategory(Notification.CATEGORY_ALARM)
             .setContentTitle(a?.label?.ifBlank { null } ?: "Up by ${time(c, s.upBy)}")
             .setContentText(snoozeText(c, a, s)).setOngoing(true).setVisibility(Notification.VISIBILITY_PUBLIC)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-            .setFullScreenIntent(full, true).setContentIntent(full)
+            .setFullScreenIntent(if (shown) null else full, true).setContentIntent(full)
             .addAction(Notification.Action.Builder(null, "Snooze", act("snooze")).build())
             .addAction(Notification.Action.Builder(null, "I'm up", act("up")).build()).build()
     }
