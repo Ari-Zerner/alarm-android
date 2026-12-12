@@ -34,7 +34,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.spotify.android.appremote.api.SpotifyAppRemote
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 import java.time.LocalDate
@@ -48,7 +47,6 @@ class MainActivity : ComponentActivity() {
     private val store by lazy { Store(this) }
     private var tick by mutableIntStateOf(0)
     private var draft by mutableStateOf<Alarm?>(null)
-    private var spotifyNote by mutableStateOf("")
     private var picked: ((String) -> Unit)? = null      // where a sound chosen in another app's picker goes
     private var soundNote by mutableStateOf("")
     private val pickTone = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -107,17 +105,6 @@ class MainActivity : ComponentActivity() {
             add(Problem("Do Not Disturb is set to total silence, which mutes alarms", "Open") {
                 startActivity(Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS))
             })
-    }
-
-    private fun connectSpotify() {
-        spotifyNote = "Connecting…"
-        Spotify.connect(this, true) { r, err ->
-            if (r != null) store.spotify = true
-            spotifyNote = if (r != null) "Connected" else "Couldn't connect. The built-in alarm plays instead."
-            store.log("Spotify setup: ${err ?: "ok"}")
-            r?.let { SpotifyAppRemote.disconnect(it) }
-            tick++
-        }
     }
 
     private fun addTile() = getSystemService(StatusBarManager::class.java).requestAddTileService(
@@ -333,8 +320,7 @@ class MainActivity : ComponentActivity() {
         AlertDialog(shut, confirmButton = { TextButton(shut) { Text("Done") } }, title = { Text("Sound") }, text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 val own = if (now.startsWith("file:")) listOf(now) else emptyList()
-                val song = if (store.spotify) listOf(Sounds.SONG) else emptyList()
-                for (k in own + song + Sounds.BUILT_IN.keys + Sounds.SILENT)
+                for (k in own + Sounds.BUILT_IN.keys + Sounds.SILENT)
                     Row(Modifier.fillMaxWidth().clickable { pick(k); preview.play(k) }, verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(k == now, null, Modifier.padding(end = 12.dp, top = 12.dp, bottom = 12.dp)); Text(Sounds.name(k))
                     }
@@ -349,23 +335,11 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun SettingsPage(back: () -> Unit, history: () -> Unit) = Page("Settings", back) { p ->
         var vol by remember { mutableFloatStateOf(store.volume.toFloat()) }
-        val on = remember(tick) { store.spotify }
         val title = MaterialTheme.typography.titleMedium
         Column(
             Modifier.fillMaxSize().padding(p).verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            Column {
-                Text("Spotify", style = title)
-                Text(if (on) "Connected. Pick \"Everyday Shuffle\" as an alarm's sound to wake up to a random song. If it isn't playing within 8 seconds, a built-in sound rings."
-                    else "Not connected. Alarms use the built-in sounds or your own.")
-                if (spotifyNote.isNotEmpty()) Text(spotifyNote, color = MaterialTheme.colorScheme.primary)
-                Row {
-                    if (Spotify.installed(this@MainActivity)) Button({ connectSpotify() }) { Text(if (on) "Reconnect Spotify" else "Connect Spotify") }
-                    else Text("Spotify isn't installed on this phone.")
-                    if (on) TextButton({ store.spotify = false; spotifyNote = ""; tick++ }) { Text("Disconnect") }
-                }
-            }
             Column {
                 Text("Loudest volume: ${vol.toInt()}%", style = title)
                 Slider(vol, { vol = it }, valueRange = 40f..100f, onValueChangeFinished = { store.volume = vol.toInt() })

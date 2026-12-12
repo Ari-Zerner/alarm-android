@@ -11,12 +11,11 @@ import java.io.File
 import java.io.IOException
 
 /**
- * What an alarm can play. A sound is a key: a built-in name, "silent", "song" (Spotify), or "file:<copy>:<title>" for one of
+ * What an alarm can play. A sound is a key: a built-in name, "silent", or "file:<copy>:<title>" for one of
  * the phone's sounds or Ari's files, copied where it's readable before the first unlock.
  */
 object Sounds {
     const val SILENT = "silent"
-    const val SONG = "song"
     const val STAND_IN = "bright"               // what rings when the chosen sound can't
     val BUILT_IN = linkedMapOf("gentle" to R.raw.gentle, "clear" to R.raw.clear, "bright" to R.raw.bright, "loud" to R.raw.loud)
     val DEFAULT = listOf("gentle", "clear", "bright")
@@ -24,7 +23,6 @@ object Sounds {
 
     fun name(key: String) = when (key) {
         SILENT -> "Silent"
-        SONG -> "Everyday Shuffle"
         "loud" -> "Harsh"
         else -> if (key.startsWith("file:")) key.substringAfter(':').substringAfter(':') else key.replaceFirstChar(Char::uppercase)
     }
@@ -84,7 +82,7 @@ object Sounds {
         private var mp: MediaPlayer? = null
         fun play(key: String) {
             stop()
-            if (key == SILENT || key == SONG || RingService.ringing) return
+            if (key == SILENT || RingService.ringing) return
             mp = open(c, key) { }?.also { it.start() }
             h.postDelayed(::stop, 10_000)
         }

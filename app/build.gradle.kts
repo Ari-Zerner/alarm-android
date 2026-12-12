@@ -12,7 +12,6 @@ android {
         targetSdk = 35
         versionCode = (System.getenv("VERSION_CODE") ?: "1").toInt()
         versionName = System.getenv("VERSION_NAME") ?: "0.1"
-        buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"${System.getenv("SPOTIFY_CLIENT_ID") ?: ""}\"")
     }
     buildTypes { release { isMinifyEnabled = false; signingConfig = null } }   // the box signs releases; the key never leaves it
     buildFeatures { buildConfig = true; compose = true }
@@ -20,8 +19,6 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 dependencies {
-    implementation(files("libs/spotify-app-remote.aar"))   // fetched by ci/fetch-spotify.sh, checksum pinned
-    implementation("com.google.code.gson:gson:2.11.0")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation(platform("androidx.compose:compose-bom:2024.10.01"))

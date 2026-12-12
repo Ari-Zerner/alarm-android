@@ -130,10 +130,6 @@ adb shell cmd alarm set-timezone Asia/Tokyo; d --es op daily --ei h 7 >/dev/null
 adb shell cmd alarm set-timezone America/Los_Angeles; sleep 3; B=$(nextalarm)
 check "a routine alarm moves with the zone" '[ "$A" != "$B" ]'; clean
 
-echo "== Spotify missing"
-d --es op spotify >/dev/null; d --es op set --ei in 5 --ei gap 60 --es sound song >/dev/null
-want "the built-in alarm takes over" 'ringing=true playing=bright' 20; clean
-
 echo "== restarted, with a PIN: rings before the first unlock"
 adb shell locksettings set-pin 1234
 d --es op set --ei in 170 --ei gap 30 --es sound copy >/dev/null; restart

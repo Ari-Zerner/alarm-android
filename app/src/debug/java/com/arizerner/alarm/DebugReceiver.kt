@@ -23,7 +23,6 @@ class DebugReceiver : BroadcastReceiver() {
             "wipe" -> s.alarms.forEach { Scheduler.delete(c, it.id, "debug") }
             "snooze" -> RingService.snooze(c)
             "up" -> RingService.imUp(c, "I'm up")
-            "spotify" -> s.spotify = true
         }
         val x = s.session
         resultData = "ringing=${RingService.ringing} playing=${RingService.playing()} stage=${x?.stage} id=${x?.alarmId} " +

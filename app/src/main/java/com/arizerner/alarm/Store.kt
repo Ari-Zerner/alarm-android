@@ -42,8 +42,6 @@ class Store(ctx: Context) {
     /** The alarm volume before a ring raised it; -1 = not changed. Kept here so a crash can't leave it changed. */
     var savedVolume: Int get() = p.getInt("vol", -1); set(v) { p.edit().putInt("vol", v).commit() }
     var volume: Int get() = p.getInt("volume", 100); set(v) { p.edit().putInt("volume", v).commit() }
-    var spotify: Boolean get() = p.getBoolean("spotify", false); set(v) { p.edit().putBoolean("spotify", v).commit() }
-    var playlist: String get() = p.getString("playlist", EVERYDAY_SHUFFLE)!!; set(v) { p.edit().putString("playlist", v).commit() }
 
     var jots: List<Jot>
         get() = JSONArray(p.getString("jots", "[]")).let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).run {
@@ -67,7 +65,6 @@ class Store(ctx: Context) {
     fun history(): List<String> = runCatching { logFile.readLines().takeLast(300).reversed() }.getOrDefault(emptyList())
 
     companion object {
-        const val EVERYDAY_SHUFFLE = "spotify:playlist:12y8LwAIfseptLQtxj90zE"
         private val lock = Any()
         fun json(a: Alarm): JSONObject = JSONObject().put("id", a.id).put("label", a.label).put("h", a.hour).put("m", a.minute)
             .put("days", JSONArray(a.days.sorted())).put("at", a.at).put("on", a.enabled).put("gap", a.gapSec).put("src", a.source).put("handled", a.handled)

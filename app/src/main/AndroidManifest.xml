@@ -8,10 +8,8 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
-    <uses-permission android:name="android.permission.INTERNET" />
     <queries>
         <package android:name="com.arizerner.keel" />
-        <package android:name="com.spotify.music" />
     </queries>
 
     <application android:label="Alarm" android:icon="@mipmap/ic_launcher" android:theme="@style/App"

@@ -1,7 +1,6 @@
 package com.arizerner.alarm
 
 import android.content.Context
-import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
@@ -11,38 +10,18 @@ import android.os.Looper
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.VibratorManager
-import com.spotify.android.appremote.api.ConnectionParams
-import com.spotify.android.appremote.api.Connector
-import com.spotify.android.appremote.api.PlayerApi
-import com.spotify.android.appremote.api.SpotifyAppRemote
 
-object Spotify {
-    const val REDIRECT = "https://auth.arizerner.com/callback"
-    fun installed(c: Context) = runCatching { SpotifyAppRemote.isSpotifyInstalled(c) }.getOrDefault(false)
-    fun connect(c: Context, ask: Boolean, done: (SpotifyAppRemote?, String?) -> Unit) {
-        if (BuildConfig.SPOTIFY_CLIENT_ID.isEmpty()) return done(null, "not set up in this build")
-        val p = ConnectionParams.Builder(BuildConfig.SPOTIFY_CLIENT_ID).setRedirectUri(REDIRECT).showAuthView(ask).build()
-        runCatching {
-            SpotifyAppRemote.connect(c, p, object : Connector.ConnectionListener {
-                override fun onConnected(r: SpotifyAppRemote) = done(r, null)
-                override fun onFailure(t: Throwable) = done(null, "${t.javaClass.simpleName}: ${t.message}")
-            })
-        }.onFailure { done(null, it.toString()) }
-    }
-}
-
-/** Plays one stage. Spotify is only ever a first choice: unless it's heard playing, the built-in alarm takes over. */
+/** Plays one stage: its sound, fading in, and its vibration. */
 class Sound(private val c: Context, private val store: Store) {
     private val h = Handler(Looper.getMainLooper())
     private val am = c.getSystemService(AudioManager::class.java)
     private val vib = c.getSystemService(VibratorManager::class.java)
     private var mp: MediaPlayer? = null
-    private var remote: SpotifyAppRemote? = null
     private var run = 0                       // bumped on stop, so late callbacks from an old stage do nothing
     var playing = ""; private set             // for the log and the tests
 
     fun start(stage: Int, a: Alarm) {
-        stop(); val me = ++run
+        stop()
         val key = a.sound(stage); val silent = key == Sounds.SILENT
         if (a.vibrate) when {
             stage == Logic.LAST -> vibrate(longArrayOf(0, 600, 400, 600, 1400), 255)
@@ -57,56 +36,10 @@ class Sound(private val c: Context, private val store: Store) {
             .onFailure { store.log("volume: $it") }
         val ramp = if (key == "loud") 10_000L else longArrayOf(90_000, 30_000, 30_000)[stage]
         val from = if (key == "loud") .3f else floatArrayOf(.04f, .1f, .1f)[stage]
-        if (key != Sounds.SONG) play(key, ramp, from)
-        else if (store.spotify && unlocked()) song(me) else standIn("no Spotify")
-    }
-
-    private fun unlocked() = c.getSystemService(android.os.UserManager::class.java).isUserUnlocked
-
-    private fun standIn(why: String) { store.log("built-in alarm: $why"); play(Sounds.STAND_IN, 10_000, .3f) }
-
-    private fun song(me: Int) {
-        playing = "connecting"
-        h.postDelayed({ if (me == run && playing == "connecting") standIn("Spotify took over 8 s") }, 8_000)
-        Spotify.connect(c, false) { r, err ->
-            if (me != run) { r?.let { SpotifyAppRemote.disconnect(it) }; return@connect }
-            if (r == null) { store.log("Spotify: $err"); if (playing == "connecting") standIn("Spotify failed"); return@connect }
-            remote = r
-            if (playing != "connecting") return@connect                 // too late, the built-in alarm is on
-            val fail = { t: Throwable -> if (me == run && playing != Sounds.STAND_IN) { store.log("Spotify: $t"); standIn("Spotify failed") } }
-            r.playerApi.setShuffle(true).setResultCallback {
-                if (me == run) r.playerApi.play(store.playlist, PlayerApi.StreamType.ALARM).setErrorCallback(fail)
-            }.setErrorCallback(fail)
-            r.playerApi.subscribeToPlayerState().setEventCallback { st ->
-                if (me == run && playing == "connecting" && !st.isPaused && heard()) {
-                    playing = "spotify"; store.log("playing a Spotify song"); watch(me, 0)
-                }
-            }
-            poll(me)
-        }
-    }
-
-    /** Is any other app's player actually running on the media or alarm channel? */
-    private fun heard() = am.activePlaybackConfigurations.any {
-        it.audioAttributes.usage in setOf(AudioAttributes.USAGE_ALARM, AudioAttributes.USAGE_MEDIA) }
-
-    private fun poll(me: Int) {
-        if (me != run || playing != "connecting") return
-        remote?.playerApi?.playerState?.setResultCallback { st ->
-            if (me == run && playing == "connecting" && !st.isPaused && heard()) { playing = "spotify"; store.log("playing a Spotify song"); watch(me, 0) }
-        }
-        h.postDelayed({ poll(me) }, 500)
-    }
-
-    private fun watch(me: Int, silent: Int) {
-        if (me != run || playing != "spotify") return
-        val n = if (heard()) 0 else silent + 1
-        if (n >= 4) return standIn("Spotify went quiet")
-        h.postDelayed({ watch(me, n) }, 2_000)
+        play(key, ramp, from)
     }
 
     private fun play(key: String, rampMs: Long, from: Float) {
-        remote?.let { r -> runCatching { r.playerApi.pause() } }
         val me = run; playing = key.substringBefore(':')
         val bad = { t: Throwable -> store.log("sound $playing: $t") }
         val m = Sounds.open(c, key, bad) ?: Sounds.open(c, Sounds.STAND_IN, bad)?.also { playing = Sounds.STAND_IN }
@@ -133,10 +66,6 @@ class Sound(private val c: Context, private val store: Store) {
     fun stop() {
         run++; h.removeCallbacksAndMessages(null); playing = ""
         mp?.let { runCatching { it.stop() }; it.release() }; mp = null
-        remote?.let { r ->
-            runCatching { r.playerApi.pause() }
-            Handler(Looper.getMainLooper()).postDelayed({ runCatching { SpotifyAppRemote.disconnect(r) } }, 1_000)
-        }; remote = null
         runCatching { vib.cancel() }
     }
 
