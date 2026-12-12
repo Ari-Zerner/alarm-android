@@ -16,7 +16,7 @@ object Notes {
     private fun nm(c: Context) = c.getSystemService(NotificationManager::class.java).also {
         it.createNotificationChannel(NotificationChannel("ring", "Ringing alarms", NotificationManager.IMPORTANCE_HIGH).apply {
             setSound(null, null); enableVibration(false); setBypassDnd(true); lockscreenVisibility = Notification.VISIBILITY_PUBLIC })
-        it.createNotificationChannel(NotificationChannel("info", "Missed alarms", NotificationManager.IMPORTANCE_DEFAULT))
+        it.createNotificationChannel(NotificationChannel("info", "Missed and changed alarms", NotificationManager.IMPORTANCE_DEFAULT))
     }
 
     fun ringing(c: Context, a: Alarm?, s: Session): Notification {
@@ -36,6 +36,12 @@ object Notes {
         val next = if (s.stage < Logic.LAST && a != null) s.upBy - (Logic.LAST - s.stage - 1) * a.gapSec * 1000L else 0
         return if (next > System.currentTimeMillis()) "Snooze until ${time(c, next)}" else "Snooze 5 min"
     }
+
+    /** Ari's own alarms never change silently, whatever asked for it. */
+    fun keelChanged(c: Context, a: Alarm, what: String) = nm(c).notify("keel".hashCode() xor a.id.hashCode(), Notification.Builder(c, "info")
+        .setSmallIcon(R.drawable.ic_note).setContentTitle("Keel $what your %02d:%02d alarm".format(a.hour, a.minute))
+        .setContentText(a.label.ifBlank { "Tap to see your alarms." }).setAutoCancel(true)
+        .setContentIntent(PendingIntent.getActivity(c, 1, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).build())
 
     fun missed(c: Context, a: Alarm, t: Long) = nm(c).notify(a.id.hashCode(), Notification.Builder(c, "info").setSmallIcon(R.drawable.ic_note)
         .setContentTitle("Missed alarm, ${time(c, t)}").setContentText(a.label.ifBlank { "It wasn't answered." }).setAutoCancel(true)

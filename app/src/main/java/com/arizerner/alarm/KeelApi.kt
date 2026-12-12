@@ -68,15 +68,18 @@ object KeelApi {
     /** Applies a request and answers with what's now true on the phone, not with what was asked. Main thread. */
     fun apply(c: Context, op: String, b: Bundle): Bundle = try {
         val id = b.getString("id") ?: throw Bad("No alarm id")
+        val old = Store(c).alarm(id)
         if (op == "remove") {
-            if (Store(c).alarm(id) == null) throw Bad("That alarm doesn't exist")
+            if (old == null) throw Bad("That alarm doesn't exist")
             Scheduler.delete(c, id, "Keel removed $id")
+            if (old.source == "ari" && old.enabled) Notes.keelChanged(c, old, "removed")
             result(true, 0, "Removed")
         } else {
             Scheduler.save(c, parse(c, b), "Keel set $id")
             val saved = Store(c).alarm(id) ?: throw Bad("Couldn't save it")
             val up = if (saved.enabled) Logic.next(saved, System.currentTimeMillis(), ZoneId.systemDefault()).upBy else null
             if (saved.enabled && (up == null || Store(c).armed.none { it.startsWith("$id/") })) throw Bad("Android didn't accept it")
+            if (old?.source == "ari" && old.enabled) Notes.keelChanged(c, old, if (up == null) "turned off" else "changed")
             result(true, up ?: 0, if (up == null) "Turned off" else "Up by ${Notes.time(c, up)}")
         }
     } catch (e: Bad) {
