@@ -42,7 +42,7 @@ class Sound(private val c: Context, private val store: Store) {
     private fun play(key: String, rampMs: Long, from: Float) {
         val me = run; playing = key.substringBefore(':')
         val bad = { t: Throwable -> store.log("sound $playing: $t") }
-        val m = Sounds.open(c, key, bad) ?: Sounds.open(c, Sounds.STAND_IN, bad)?.also { playing = Sounds.STAND_IN }
+        val m = Sounds.open(c, key, bad = bad) ?: Sounds.open(c, Sounds.STAND_IN, bad = bad)?.also { playing = Sounds.STAND_IN }
             ?: Sounds.open(c, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM), bad)
         if (m == null) { playing = "vibration"; store.log("no sound could play"); return vibrate(longArrayOf(0, 900, 300), 255) }
         mp = m; m.setVolume(from, from); m.start()
