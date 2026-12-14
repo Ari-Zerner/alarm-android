@@ -21,7 +21,7 @@ press() {
     [ -n "$b" ] || { bad "no \"$1\" on screen"; return; }
     set -- $b; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); sleep 2
 }
-seen() { if [[ $(ui) == *"$2"* ]]; then ok "$1"; else bad "$1"; fi; }
+seen() { local k; for k in 1 2 3 4; do [[ $(ui) == *"$2"* ]] && { ok "$1"; return; }; sleep 2; done; bad "$1"; }   # a slow emulator can take a few seconds to draw
 clean() { d --es op up >/dev/null; d --es op wipe >/dev/null; sleep 1; }
 booted() { adb wait-for-device; until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 2; done; }
 restart() { adb reboot; sleep 5; booted; }
@@ -83,7 +83,7 @@ V0=$(vol); adb shell input keyevent KEYCODE_SLEEP
 d --es op set --ei in 5 --ez one true --es sound silent >/dev/null; want "vibrates" 'ringing=true playing=vibrate stage=2' 15; sleep 2
 check "no sound" '! adb shell dumpsys audio | grep state:started | grep -q USAGE_ALARM'
 check "alarm volume untouched" '[ "$V0" = "$(vol)" ]'
-check "the alarm is on screen" 'adb shell dumpsys activity activities | grep -q "ResumedActivity.*RingActivity"'; clean
+check "the alarm is on screen" '(for k in 1 2 3 4 5; do adb shell dumpsys activity activities | grep -q "ResumedActivity.*RingActivity" && exit 0; sleep 2; done; exit 1)'; clean
 d --es op set --ei in 5 --ez one true --es sound silent --ez vibrate false >/dev/null; want "silent" 'ringing=true playing=silent' 15; clean
 d --es op set --ei in 5 --ez one true --es sound loud >/dev/null; want "a loud one rings" 'playing=loud .*id=t' 15
 d --es op set --es id u --ei in 4 --ez one true --es sound silent >/dev/null; sleep 8
