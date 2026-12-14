@@ -44,12 +44,12 @@ press "Start test alarm"; want "the test button arms a test alarm" 'armed=\[[^]]
 d --es op up >/dev/null; d --es op delete --es id test >/dev/null
 adb shell cmd uimode night yes; sleep 3; adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 2
 press "Settings"; seen "Settings opens in dark mode" "Loudest volume"; shot dark-settings; adb shell input keyevent KEYCODE_BACK; sleep 1
-d --es op daily --ei h 7 >/dev/null; sleep 6; seen "the list shows a new alarm" "7:00 AM"; shot dark
+d --es op daily --ei h 7 >/dev/null; sleep 6; seen "the list shows a new alarm" "7:00 AM"; seen "a three-stage card shows when it starts and ends" "6:30 AM – 7:00 AM"; shot dark
 adb shell cmd uimode night no; sleep 2; clean
 
 echo "== quick-settings button"
 d --es op daily --ei h 7 >/dev/null
-adb shell cmd statusbar add-tile $PKG/.NextAlarmTile; sleep 2; adb shell cmd statusbar expand-settings; sleep 3; seen "it shows the next alarm" "7:00 AM"; shot tile
+adb shell cmd statusbar add-tile $PKG/.NextAlarmTile; sleep 2; adb shell cmd statusbar expand-settings; sleep 3; seen "it shows the next alarm" "7:00 AM"; check "the button is called Alarm" '[[ $(ui) != *"Next alarm"* ]]'; shot tile
 adb shell cmd statusbar collapse; adb shell input keyevent KEYCODE_HOME; sleep 2
 adb shell cmd statusbar click-tile $PKG/.NextAlarmTile; sleep 3
 check "it opens the app" 'adb shell dumpsys activity activities | grep -q "ResumedActivity.*MainActivity"'; clean

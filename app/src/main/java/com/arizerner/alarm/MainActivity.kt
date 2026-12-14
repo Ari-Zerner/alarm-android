@@ -108,7 +108,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun addTile() = getSystemService(StatusBarManager::class.java).requestAddTileService(
-        ComponentName(this, NextAlarmTile::class.java), "Next alarm", Icon.createWithResource(this, R.drawable.ic_note), mainExecutor) { }
+        ComponentName(this, NextAlarmTile::class.java), "Alarm", Icon.createWithResource(this, R.drawable.ic_note), mainExecutor) { }
 
     private fun test() {
         Scheduler.save(this, Alarm(Scheduler.TEST, "Test alarm", at = System.currentTimeMillis() + 50_000, gapSec = 20), "test")
@@ -218,9 +218,9 @@ class MainActivity : ComponentActivity() {
                 Column(Modifier.weight(1f)) {
                     val c = LocalContentColor.current.copy(alpha = if (a.enabled) 1f else .55f)
                     val whenText = if (a.days.isEmpty()) up?.let { Notes.day(this@MainActivity, it) } ?: "Off" else Logic.dayNames(a.days)
-                    Text(clock(a), fontSize = 36.sp, color = c)
+                    Text(if (a.one) clock(a) else "${clock(a, Logic.LAST * a.gapSec)} – ${clock(a)}", fontSize = 36.sp, color = c)
                     Text(listOf(a.label, whenText).filter { it.isNotBlank() }.joinToString(" · "), color = c)
-                    Text(if (a.one) Sounds.describe(a) else "Three stages from ${clock(a, 2 * a.gapSec)}", color = c, style = MaterialTheme.typography.bodyMedium)
+                    Text(if (a.one) Sounds.describe(a) else "Three stages, ${a.gapSec / 60} min apart", color = c, style = MaterialTheme.typography.bodyMedium)
                     val skips = a.skip.filter { it >= LocalDate.now().toEpochDay() }.sorted().map(LocalDate::ofEpochDay)
                     if (a.days.isNotEmpty() && a.pause > LocalDate.now().toEpochDay())
                         Text("Paused until ${dayText(a.pause)}", color = MaterialTheme.colorScheme.error)

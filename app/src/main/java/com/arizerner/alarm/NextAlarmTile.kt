@@ -20,7 +20,7 @@ class NextAlarmTile : TileService() {
             else -> "${Instant.ofEpochMilli(t).atZone(ZoneId.systemDefault()).dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())} ${Notes.time(this, t)}"
         }
         qsTile?.apply {
-            label = "Next alarm"; subtitle = text; contentDescription = "Next alarm: $text"
+            label = "Alarm"; subtitle = text; contentDescription = "Alarm, $text"
             state = if (t == null) Tile.STATE_INACTIVE else Tile.STATE_ACTIVE
             updateTile()
         }
