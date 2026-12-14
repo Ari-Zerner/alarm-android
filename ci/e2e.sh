@@ -35,7 +35,7 @@ adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 4; shot main
 echo "== pages"
 press "New alarm"; seen "the editor opens" "Three stages"; shot editor
 press "One sound"; press "Sound"; seen "the sounds to pick from" "Audio file"; shot sounds
-press "Harsh"; check "picking a sound plays it" 'adb shell dumpsys audio | grep state:started | grep -q USAGE_ALARM'
+press "Harsh"; check "picking a sound plays it at the media volume" 'adb shell dumpsys audio | grep state:started | grep -q USAGE_MEDIA && ! adb shell dumpsys audio | grep state:started | grep -q USAGE_ALARM'
 press "Silent"; press "Done"; seen "the pick shows" "Silent"; shot editor-one
 press "Save"; seen "the list says vibrate only" "Vibrate only"; shot one
 press "New alarm"; check "a new alarm starts like the last one" '[[ $(ui) != *"Minutes between"* && $(ui) == *"Silent"* ]]'; adb shell input keyevent KEYCODE_BACK; clean

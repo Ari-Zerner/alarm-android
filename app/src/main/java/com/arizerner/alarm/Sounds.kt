@@ -63,27 +63,29 @@ object Sounds {
     }
 
     private val attrs by lazy { AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build() }
+    /** Previews play as media, so they follow the phone's media volume (the volume buttons) rather than the alarm volume. */
+    private val previewAttrs by lazy { AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build() }
 
-    fun open(c: Context, key: String, bad: (Throwable) -> Unit) = prepare(bad) {
+    fun open(c: Context, key: String, preview: Boolean = false, bad: (Throwable) -> Unit) = prepare(bad, if (preview) previewAttrs else attrs) {
         if (key.startsWith("file:")) File(dir(c), key.split(':')[1]).inputStream().use { setDataSource(it.fd) }
         else c.resources.openRawResourceFd(BUILT_IN[key] ?: throw IOException("no sound called $key")).use { setDataSource(it.fileDescriptor, it.startOffset, it.length) }
     }
-    fun open(c: Context, u: Uri?, bad: (Throwable) -> Unit) = prepare(bad) { setDataSource(c, u ?: throw IOException("no default sound")) }
+    fun open(c: Context, u: Uri?, bad: (Throwable) -> Unit) = prepare(bad, attrs) { setDataSource(c, u ?: throw IOException("no default sound")) }
 
-    private fun prepare(bad: (Throwable) -> Unit, src: MediaPlayer.() -> Unit): MediaPlayer? {
+    private fun prepare(bad: (Throwable) -> Unit, a: AudioAttributes, src: MediaPlayer.() -> Unit): MediaPlayer? {
         val m = MediaPlayer()
-        try { m.setAudioAttributes(attrs); m.src(); m.isLooping = true; m.prepare(); return m }
+        try { m.setAudioAttributes(a); m.src(); m.isLooping = true; m.prepare(); return m }
         catch (e: Exception) { m.release(); bad(e); return null }
     }
 
-    /** Plays a few seconds at the phone's current alarm volume. */
+    /** Plays a few seconds at the phone's current media volume; real alarms ring on the alarm stream at their own volume. */
     class Preview(private val c: Context) {
         private val h = Handler(Looper.getMainLooper())
         private var mp: MediaPlayer? = null
         fun play(key: String) {
             stop()
             if (key == SILENT || RingService.ringing) return
-            mp = open(c, key) { }?.also { it.start() }
+            mp = open(c, key, preview = true) { }?.also { it.start() }
             h.postDelayed(::stop, 10_000)
         }
         fun stop() { h.removeCallbacksAndMessages(null); mp?.release(); mp = null }
