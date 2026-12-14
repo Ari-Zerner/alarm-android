@@ -54,7 +54,7 @@ class RingService : Service() {
         wake?.let { if (it.isHeld) it.release() }
         wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "alarm:ring").apply { acquire(s.ringUntil - now + 60_000) }
         sound.start(stage, a)
-        store.log("ringing $id stage ${stage + 1}")
+        store.log("ringing $id stage ${stage + 1}"); store.event("rang", s)
         Scheduler.rearm(this, "ringing")
         h.postDelayed({ timedOut() }, s.ringUntil - now)
         onChange?.invoke()
@@ -63,7 +63,7 @@ class RingService : Service() {
     /** Nobody answered: stages 1 and 2 go quiet until the next one; the last gives up after an hour and says so. */
     private fun timedOut() {
         val s = store.session ?: return quit()
-        store.log("unanswered: ${s.alarmId} stage ${s.stage + 1}")
+        store.log("unanswered: ${s.alarmId} stage ${s.stage + 1}"); store.event("unanswered", s)
         if (s.stage == Logic.LAST) { store.alarm(s.alarmId)?.let { Notes.missed(this, it, s.upBy) }; return up("gave up after an hour") }
         store.session = s.copy(ringUntil = 0); ringing = false
         sound.stop(); Scheduler.rearm(this, "quiet")
@@ -75,7 +75,7 @@ class RingService : Service() {
         val now = System.currentTimeMillis(); val a = store.alarm(s.alarmId)
         val next = if (a == null) null else Logic.rings(a, s.upBy, now).firstOrNull { it.stage > s.stage }
         store.session = s.copy(ringUntil = 0, snoozeUntil = if (next == null) now + (a?.snoozeMin ?: 5) * 60_000L else 0)
-        store.log("snoozed ${s.alarmId} stage ${s.stage + 1}"); ringing = false
+        store.log("snoozed ${s.alarmId} stage ${s.stage + 1}"); store.event("snoozed", s); ringing = false
         sound.stop(); Scheduler.rearm(this, "snoozed"); quit()
     }
 
@@ -87,6 +87,7 @@ class RingService : Service() {
     private fun up(why: String) {
         val now = System.currentTimeMillis(); val s = store.session
         store.log("$why: ${s?.alarmId ?: "nothing ringing"}")
+        if (s != null) store.event(if (why == "I'm up") "up" else "gave_up", s)
         sound.stop(); ringing = false
         if (s != null) {
             handled(s.alarmId, s.upBy)

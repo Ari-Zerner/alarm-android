@@ -118,7 +118,7 @@ echo "== snooze and I'm up"
 d --es op set --ei in 50 --ei gap 20 >/dev/null; want "rings" 'ringing=true.*stage=0' 25
 d --es op snooze >/dev/null; want "snooze is quiet" 'ringing=false playing= stage=0' 3
 want "the next stage still comes" 'ringing=true playing=clear stage=1' 25
-d --es op up >/dev/null; never "I'm up cancels the last stage" 'ringing=true' 30; clean
+d --es op up >/dev/null; want "Keel's record has rang, snoozed and I'm up" 'events=.*rang1,snoozed1,rang2,up2' 3; never "I'm up cancels the last stage" 'ringing=true' 30; clean
 d --es op set --ei in 5 --ei gap 60 >/dev/null; want "last stage" 'ringing=true playing=bright' 12
 d --es op snooze >/dev/null; want "the last snooze is armed" 'ringing=false.*snoozed=true armed=\[t/snooze\]' 3; clean
 

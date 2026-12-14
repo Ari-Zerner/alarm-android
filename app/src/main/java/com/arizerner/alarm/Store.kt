@@ -62,6 +62,19 @@ class Store(ctx: Context) {
         }
         Unit
     }
+    /** What happened when alarms rang, for Keel (and @journal: roughly when Ari got up). One JSON object a line, last 90 days. */
+    private val eventFile = File(c.filesDir, "events.jsonl")
+    fun event(kind: String, s: Session) = synchronized(lock) {
+        runCatching {
+            val o = JSONObject().put("t", System.currentTimeMillis()).put("id", s.alarmId).put("label", alarm(s.alarmId)?.label ?: "")
+                .put("stage", s.stage + 1).put("kind", kind).put("upBy", s.upBy)
+            val cut = System.currentTimeMillis() - 90 * 86_400_000L
+            if (eventFile.length() > 100_000) eventFile.writeText(events().filter { it.getLong("t") > cut }.takeLast(500).joinToString("") { "$it\n" })
+            eventFile.appendText("$o\n")
+        }
+        Unit
+    }
+    fun events(): List<JSONObject> = runCatching { eventFile.readLines().mapNotNull { l -> runCatching { JSONObject(l) }.getOrNull() } }.getOrDefault(emptyList())
     fun history(): List<String> = runCatching { logFile.readLines().takeLast(300).reversed() }.getOrDefault(emptyList())
 
     companion object {

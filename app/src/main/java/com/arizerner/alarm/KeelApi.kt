@@ -157,6 +157,9 @@ class AlarmProvider : ContentProvider() {
 
     override fun query(u: Uri, p: Array<String>?, s: String?, sa: Array<String>?, o: String?): Cursor {
         check()
+        if (u.path == "/events") return MatrixCursor(arrayOf("t", "id", "label", "stage", "kind", "up_by")).apply {
+            for (e in Store(context!!).events()) addRow(arrayOf<Any>(e.getLong("t"), e.getString("id"), e.optString("label"), e.getInt("stage"), e.getString("kind"), e.getLong("upBy")))
+        }
         val now = System.currentTimeMillis()
         val z = ZoneId.systemDefault()
         val out = MatrixCursor(arrayOf("id", "label", "hour", "minute", "days", "at", "enabled", "next", "source", "gap", "skip",

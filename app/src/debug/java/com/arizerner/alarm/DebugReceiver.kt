@@ -26,6 +26,6 @@ class DebugReceiver : BroadcastReceiver() {
         }
         val x = s.session
         resultData = "ringing=${RingService.ringing} playing=${RingService.playing()} stage=${x?.stage} id=${x?.alarmId} " +
-            "snoozed=${(x?.snoozeUntil ?: 0) > 0} armed=${s.armed.sorted()} alarms=${s.alarms.map { it.id + ":" + it.enabled }}"
+            "snoozed=${(x?.snoozeUntil ?: 0) > 0} armed=${s.armed.sorted()} alarms=${s.alarms.map { it.id + ":" + it.enabled }} events=${s.events().takeLast(6).joinToString(",") { it.getString("kind") + it.getInt("stage") }}"
     }
 }
