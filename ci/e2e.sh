@@ -13,7 +13,7 @@ bad() { echo "FAIL $1"; FAILED=1; }
 # want NAME PATTERN SECONDS: the state matches within that time. never: it doesn't match throughout.
 want() { local k s=""; for ((k = 0; k < $3; k++)); do s=$(state); [[ $s =~ $2 ]] && { ok "$1"; return; }; sleep 1; done; bad "$1: $s"; }
 never() { local k s=""; for ((k = 0; k < $3; k++)); do s=$(state); [[ $s =~ $2 ]] && { bad "$1: $s"; return; }; sleep 1; done; ok "$1"; }
-check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
+check() { if eval "$2"; then ok "$1"; else bad "$1"; return 1; fi; }
 # The screen as text, and a tap on whatever carries that text: positions differ between screens.
 # A just-booted emulator often shows "Pixel Launcher isn't responding" over the app (run 49316920467): tap Wait and read again.
 dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml; }
@@ -43,6 +43,17 @@ booted() { adb wait-for-device; until [ "$(adb shell getprop sys.boot_completed 
 restart() { adb reboot; sleep 5; booted; }
 vol() { adb shell cmd media_session volume --stream 4 --get | grep -o 'volume is [0-9]*'; }
 applog() { adb shell run-as $PKG cat /data/user_de/0/$PKG/files/log.txt; }
+# When the ring screen doesn't come up (failed 2 of 4 runs, 2026-12-14/16, while the alarm itself rang): keep what the phone shows.
+onscreen_why() {
+    shot "$1"
+    { adb shell dumpsys activity activities | grep -E 'ResumedActivity|mFocusedApp|isSleeping|KeyguardController'
+      adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp|mDreamingLockscreen|mShowingDream|isKeyguardShowing|mAwake|interactiveState'
+      adb shell dumpsys power | grep -E 'mWakefulness=|mInteractive'
+      adb shell dumpsys notification --noredact | grep -E 'com.arizerner.alarm|fullscreenIntent|fullScreenIntent'
+      adb logcat -d -t 400 | grep -iE 'fullscreen|full_screen|FSI|RingActivity|BackgroundActivityStart|ActivityTaskManager.*(START|Abort)' | tail -60
+    } > "$OUT/$1.txt" 2>&1
+    echo "     (saved $1.png and $1.txt)"
+}
 nextalarm() { adb shell dumpsys alarm | grep -A2 'Next alarm clock' | grep -oE 'time:[0-9]+' | head -1; }      # the instant only: the rest counts down
 
 adb install -r "$APK" >/dev/null
@@ -99,7 +110,7 @@ V0=$(vol); adb shell input keyevent KEYCODE_SLEEP
 d --es op set --ei in 5 --ez one true --es sound silent >/dev/null; want "vibrates" 'ringing=true playing=vibrate stage=2' 15; sleep 2
 check "no sound" '! adb shell dumpsys audio | grep state:started | grep -q USAGE_ALARM'
 check "alarm volume untouched" '[ "$V0" = "$(vol)" ]'
-check "the alarm is on screen" '(for k in 1 2 3 4 5; do adb shell dumpsys activity activities | grep -q "ResumedActivity.*RingActivity" && exit 0; sleep 2; done; exit 1)'; clean
+check "the alarm is on screen" '(for k in 1 2 3 4 5; do adb shell dumpsys activity activities | grep -q "ResumedActivity.*RingActivity" && exit 0; sleep 2; done; exit 1)' || onscreen_why ring-missing; clean
 d --es op set --ei in 5 --ez one true --es sound silent --ez vibrate false >/dev/null; want "silent" 'ringing=true playing=silent' 15; clean
 d --es op set --ei in 5 --ez one true --es sound loud >/dev/null; want "a loud one rings" 'playing=loud .*id=t' 15
 d --es op set --es id u --ei in 4 --ez one true --es sound silent >/dev/null; sleep 8
