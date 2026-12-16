@@ -54,6 +54,10 @@ onscreen_why() {
     } > "$OUT/$1.txt" 2>&1
     echo "     (saved $1.png and $1.txt)"
 }
+# Screen off for real: a lone KEYCODE_SLEEP sometimes doesn't take, and with the screen awake and the app open Android shows the
+# ring as a heads-up, not the full-screen alarm (run 49690693205: mWakefulness=Awake, MainActivity on top).
+asleep() { local k; for k in 1 2 3 4 5; do adb shell input keyevent KEYCODE_SLEEP; sleep 1
+    adb shell dumpsys power | grep -qE "mWakefulness=(Asleep|Dozing)" && return; done; bad "the screen turns off"; }
 nextalarm() { adb shell dumpsys alarm | grep -A2 'Next alarm clock' | grep -oE 'time:[0-9]+' | head -1; }      # the instant only: the rest counts down
 
 adb install -r "$APK" >/dev/null
@@ -106,7 +110,7 @@ never "nothing rings early" 'ringing=true' 10; want "it rings with its own sound
 d --es op snooze >/dev/null; want "snooze" 'ringing=false.*snoozed=true' 3; clean
 
 echo "== vibrate only, and silent"
-V0=$(vol); adb shell input keyevent KEYCODE_SLEEP
+V0=$(vol); asleep
 d --es op set --ei in 5 --ez one true --es sound silent >/dev/null; want "vibrates" 'ringing=true playing=vibrate stage=2' 15; sleep 2
 check "no sound" '! adb shell dumpsys audio | grep state:started | grep -q USAGE_ALARM'
 check "alarm volume untouched" '[ "$V0" = "$(vol)" ]'
@@ -122,7 +126,7 @@ d --es op set --ei in 5 --ez one true --es sound gone >/dev/null; want "a lost f
 
 echo "== three stages, phone dozing"
 VOL=$(vol); SEEN=$(applog | wc -l)
-adb shell dumpsys battery unplug; sleep 2; adb shell input keyevent KEYCODE_SLEEP; sleep 2      # unplugging wakes the screen
+adb shell dumpsys battery unplug; sleep 2; asleep; sleep 1      # unplugging wakes the screen
 adb shell dumpsys deviceidle force-idle | tail -1
 d --es op set --ei in 150 --ei gap 60 >/dev/null
 check "Android lists it as the next alarm clock" '[ -n "$(nextalarm)" ]'
