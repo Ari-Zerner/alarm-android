@@ -15,9 +15,25 @@ want() { local k s=""; for ((k = 0; k < $3; k++)); do s=$(state); [[ $s =~ $2 ]]
 never() { local k s=""; for ((k = 0; k < $3; k++)); do s=$(state); [[ $s =~ $2 ]] && { bad "$1: $s"; return; }; sleep 1; done; ok "$1"; }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 # The screen as text, and a tap on whatever carries that text: positions differ between screens.
-ui() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml; }
+# A just-booted emulator often shows "Pixel Launcher isn't responding" over the app (run 49316920467): tap Wait and read again.
+dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml; }
+ui() {
+    local x k b; x=$(dump)
+    for k in 1 2 3; do
+        [[ $x == *"isn't responding"* ]] || break
+        b=$(grep -oE 'text="Wait"[^>]*bounds="[^"]*"' <<<"$x" | tail -1 | grep -oE '[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+' | tr -c '0-9\n' ' ')
+        echo "note: dismissed a system \"isn't responding\" dialog" >&2
+        if [ -n "$b" ]; then set -- $b; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); else adb shell input keyevent KEYCODE_BACK; fi
+        sleep 2; x=$(dump)
+    done
+    printf '%s\n' "$x"
+}
 press() {
-    local b; b=$(ui | grep -oE "text=\"$1\"[^>]*bounds=\"[^\"]*\"" | tail -1 | grep -oE '[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+' | tr -c '0-9\n' ' ')
+    local b k
+    for k in 1 2 3 4; do
+        b=$(ui | grep -oE "text=\"$1\"[^>]*bounds=\"[^\"]*\"" | tail -1 | grep -oE '[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+' | tr -c '0-9\n' ' ')
+        [ -n "$b" ] && break; sleep 2
+    done
     [ -n "$b" ] || { bad "no \"$1\" on screen"; return; }
     set -- $b; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); sleep 2
 }
