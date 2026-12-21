@@ -32,6 +32,7 @@ object KeelApi {
     }.getOrDefault(false)
 
     const val RING_NOW_MS = 3_000L
+    val OPS = setOf("set", "remove", "ring")
 
     /** Builds the alarm a request describes, starting from the existing one with that id. Throws Bad with a readable reason. */
     fun parse(c: Context, b: Bundle): Alarm {
@@ -184,7 +185,8 @@ class AlarmProvider : ContentProvider() {
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         check()
         if (method == "jot_result") return Bundle().apply { putBoolean("ok", Jots.result(context!!, extras ?: Bundle())) }
-        if (method != "set" && method != "remove" && method != "ring") return null
+        // Keel passes every alarm request through (Ari, #alarm 8590, 2026-12-21: "Just pass-through"); this app decides.
+        if (method !in KeelApi.OPS) return Bundle().apply { putBoolean("ok", false); putLong("next", 0); putString("message", "This alarm app doesn't know \"$method\"; update it") }
         val t = FutureTask(Callable { KeelApi.apply(context!!, method, extras ?: Bundle()) })
         val id = Binder.clearCallingIdentity()
         try {
