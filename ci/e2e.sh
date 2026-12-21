@@ -169,7 +169,7 @@ d --es op set --ei in 5 --ei gap 60 >/dev/null; want "rings" 'ringing=true playi
 adb install -r "$APK" >/dev/null; want "rings again after the update" 'ringing=true playing=bright stage=2' 25; clean
 
 echo "== Keel's ring now"
-asleep; d --es op ring --es id now >/dev/null; want "rings now, screen off" 'ringing=true playing=bright id=now' 15; clean
+asleep; d --es op ring --es id now >/dev/null; want "rings now, screen off, one sound" 'ringing=true playing=bright stage=2 id=now' 15; clean
 
 echo "== another app can't read or change alarms"
 d --es op set --ei in 3000 --ei gap 60 >/dev/null
