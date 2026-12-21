@@ -168,11 +168,15 @@ echo "== app updated while ringing"
 d --es op set --ei in 5 --ei gap 60 >/dev/null; want "rings" 'ringing=true playing=bright' 12
 adb install -r "$APK" >/dev/null; want "rings again after the update" 'ringing=true playing=bright stage=2' 25; clean
 
+echo "== Keel's ring now"
+asleep; d --es op ring --es id now >/dev/null; want "rings now, screen off" 'ringing=true playing=bright id=now' 15; clean
+
 echo "== another app can't read or change alarms"
 d --es op set --ei in 3000 --ei gap 60 >/dev/null
 check "reading is refused" 'adb shell content query --uri content://com.arizerner.alarm.alarms/alarms 2>&1 | grep -q "Only Keel may use this"'
 adb shell content call --uri content://com.arizerner.alarm.alarms --method remove --extra id:s:t >/dev/null 2>&1
 adb shell am start -W -a com.arizerner.alarm.REMOVE -p $PKG --es id t >/dev/null 2>&1; sleep 2
+adb shell am start -W -a com.arizerner.alarm.RING -p $PKG --es id zr >/dev/null 2>&1; sleep 6
 adb shell am start -W -a com.arizerner.alarm.SET -p $PKG --es id zz --es time 06:00 >/dev/null 2>&1; sleep 2; shot foreign
 want "nothing was removed or added" 'alarms=\[t:true\]' 2
 adb shell am start -W -n $PKG/.MainActivity >/dev/null 2>&1; adb shell input keyevent KEYCODE_BACK; clean

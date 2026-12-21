@@ -18,6 +18,7 @@ class DebugReceiver : BroadcastReceiver() {
                     "gone" -> "file:gone:Deleted"
                     else -> x
                 }), "debug")
+            "ring" -> KeelApi.apply(c, "ring", android.os.Bundle().apply { putString("id", id); putString("sound", "bright") })
             "daily" -> Scheduler.save(c, Alarm(id, "Daily", i.getIntExtra("h", 7), 0, (1..7).toSet()), "debug")
             "delete" -> Scheduler.delete(c, id, "debug")
             "wipe" -> s.alarms.forEach { Scheduler.delete(c, it.id, "debug") }

@@ -36,6 +36,7 @@
             <intent-filter>
                 <action android:name="com.arizerner.alarm.SET" />
                 <action android:name="com.arizerner.alarm.REMOVE" />
+                <action android:name="com.arizerner.alarm.RING" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>

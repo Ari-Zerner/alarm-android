@@ -31,6 +31,8 @@ object KeelApi {
         c.packageManager.hasSigningCertificate(KEEL, cert, PackageManager.CERT_INPUT_SHA256)
     }.getOrDefault(false)
 
+    const val RING_NOW_MS = 3_000L
+
     /** Builds the alarm a request describes, starting from the existing one with that id. Throws Bad with a readable reason. */
     fun parse(c: Context, b: Bundle): Alarm {
         val id = b.getString("id") ?: throw Bad("No alarm id")
@@ -71,7 +73,14 @@ object KeelApi {
     }
 
     /** Applies a request and answers with what's now true on the phone, not with what was asked. Main thread. */
-    fun apply(c: Context, op: String, b: Bundle): Bundle = try {
+    fun apply(c: Context, op: String, b0: Bundle): Bundle = try {
+        // "ring" = ring now (Ari, #alarm 8549, 2026-12-21: "can you just trigger an alarm rather than set a timed one?"):
+        // a one-time alarm a few seconds out through the same scheduler, so it rings with the screen off, dozing, etc.
+        val b = if (op != "ring") b0 else Bundle(b0).apply {
+            putLong("at", System.currentTimeMillis() + RING_NOW_MS)
+            if (!containsKey("stages")) putInt("stages", 1)
+            if (getString("label") == null) putString("label", "Wake up")
+        }
         val id = b.getString("id") ?: throw Bad("No alarm id")
         val old = Store(c).alarm(id)
         if (op == "remove") {
@@ -85,7 +94,7 @@ object KeelApi {
             val up = if (saved.enabled) Logic.next(saved, System.currentTimeMillis(), ZoneId.systemDefault()).upBy else null
             if (saved.enabled && (up == null || Store(c).armed.none { it.startsWith("$id/") })) throw Bad("Android didn't accept it")
             if (old?.source == "ari" && old.enabled) Notes.keelChanged(c, old, if (up == null) "turned off" else "changed")
-            result(true, up ?: 0, if (up == null) "Turned off" else "Up by ${Notes.time(c, up)}")
+            result(true, up ?: 0, if (up == null) "Turned off" else if (op == "ring") "Ringing now" else "Up by ${Notes.time(c, up)}")
         }
     } catch (e: Bad) {
         result(false, 0, e.message!!)
@@ -135,7 +144,8 @@ class KeelActivity : Activity() {
         super.onCreate(s)
         val b = intent.extras ?: Bundle()
         if (KeelApi.isKeel(this, callingPackage)) {
-            val r = KeelApi.apply(this, if (intent.action == "com.arizerner.alarm.REMOVE") "remove" else "set", b)
+            val op = when (intent.action) { "com.arizerner.alarm.REMOVE" -> "remove"; "com.arizerner.alarm.RING" -> "ring"; else -> "set" }
+            val r = KeelApi.apply(this, op, b)
             setResult(if (r.getBoolean("ok")) RESULT_OK else RESULT_CANCELED, Intent().putExtras(r))
         } else {
             setResult(RESULT_CANCELED, Intent().putExtra("message", "Not from Keel; opened for you to save"))
@@ -174,7 +184,7 @@ class AlarmProvider : ContentProvider() {
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         check()
         if (method == "jot_result") return Bundle().apply { putBoolean("ok", Jots.result(context!!, extras ?: Bundle())) }
-        if (method != "set" && method != "remove") return null
+        if (method != "set" && method != "remove" && method != "ring") return null
         val t = FutureTask(Callable { KeelApi.apply(context!!, method, extras ?: Bundle()) })
         val id = Binder.clearCallingIdentity()
         try {
