@@ -31,6 +31,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,6 +48,9 @@ class MainActivity : ComponentActivity() {
     private val store by lazy { Store(this) }
     private var tick by mutableIntStateOf(0)
     private var draft by mutableStateOf<Alarm?>(null)
+    private var tab by mutableIntStateOf(0)               // Alarms, Timer, Stopwatch
+    private var page by mutableStateOf("list")
+    private var timerView by mutableStateOf<Boolean?>(null)   // a request to show the keypad (true) or the timers (false)
     private var picked: ((String) -> Unit)? = null      // where a sound chosen in another app's picker goes
     private var soundNote by mutableStateOf("")
     private val pickTone = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -78,6 +82,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(b)
         enableEdgeToEdge()
         Scheduler.rearm(this, "opened")
+        runCatching { Timers.sync(this, "opened") }.onFailure { store.log("timers: $it") }
         if (b == null) Sounds.tidy(this, store.alarms + store.template)
         take(intent)
         setContent { MaterialTheme(if (isSystemInDarkTheme()) DARK else LIGHT) { App() } }
@@ -87,9 +92,17 @@ class MainActivity : ComponentActivity() {
     override fun onResume() { super.onResume(); tick++ }
 
     private fun take(i: Intent?) {
-        val s = i?.getStringExtra("draft") ?: return
+        if (i == null) return
+        if (i.action == "android.intent.action.SHOW_TIMERS") { tab = 1; timerView = false; page = "list"; i.action = null }
+        if (i.hasExtra("tab")) {
+            tab = i.getIntExtra("tab", 0); page = "list"
+            if (tab == 1) timerView = i.getBooleanExtra("keypad", false)
+            i.removeExtra("tab")
+        }
+        val s = i.getStringExtra("draft") ?: return
         draft = runCatching { Store.read(JSONObject(s)) }.getOrNull()
         i.removeExtra("draft")
+        tab = 0
     }
 
     /** What would stop an alarm from doing its job, each with the one tap that fixes it. */
@@ -123,7 +136,6 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun App() {
-        var page by remember { mutableStateOf("list") }
         val d = draft
         BackHandler(d != null || page != "list") {
             if (d != null) draft = null else page = if (page == "history") "settings" else "list"
@@ -137,7 +149,24 @@ class MainActivity : ComponentActivity() {
                     items(lines) { Text(it.replaceFirst('T', ' '), Modifier.padding(16.dp, 4.dp), fontSize = 13.sp) }
                 }
             }
-            else -> ListPage { page = "settings" }
+            else -> Tabs()
+        }
+    }
+
+    /** Alarms, Timer and Stopwatch along the bottom, like the Clock app (Ari, #alarm 8745, 2026-12-21). */
+    @Composable
+    private fun Tabs() = Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.navigationBars)) {
+            when (tab) {
+                1 -> TimerPage(timerView) { timerView = null }
+                2 -> StopwatchPage()
+                else -> ListPage { page = "settings" }
+            }
+        }
+        NavigationBar {
+            for ((i, name) in listOf("Alarms", "Timer", "Stopwatch").withIndex())
+                NavigationBarItem(tab == i, { tab = i }, { Icon(painterResource(listOf(R.drawable.ic_note, R.drawable.ic_timer, R.drawable.ic_stopwatch)[i]), null) },
+                    label = { Text(name) })
         }
     }
 
