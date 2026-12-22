@@ -21,12 +21,18 @@ class DebugReceiver : BroadcastReceiver() {
             "ring" -> KeelApi.apply(c, "ring", android.os.Bundle().apply { putString("id", id); putString("sound", "bright") })
             "daily" -> Scheduler.save(c, Alarm(id, "Daily", i.getIntExtra("h", 7), 0, (1..7).toSet()), "debug")
             "delete" -> Scheduler.delete(c, id, "debug")
-            "wipe" -> s.alarms.forEach { Scheduler.delete(c, it.id, "debug") }
+            "wipe" -> { s.alarms.forEach { Scheduler.delete(c, it.id, "debug") }; Timers.wipe(c) }
+            // Timers: start one due in `in` seconds (once = started by another app), act on one, or work the stopwatch.
+            "timer" -> Timers.start(c, i.getIntExtra("in", 60) * 1000L, "Test", "alarm", i.getBooleanExtra("once", false), id)
+            "tact" -> Timers.act(c, id, i.getStringExtra("action") ?: "stop")
+            "sw" -> Timers.sw(c, i.getStringExtra("action") ?: "start")
             "snooze" -> RingService.snooze(c)
             "up" -> RingService.imUp(c, "I'm up")
         }
-        val x = s.session
+        val x = s.session; val now = System.currentTimeMillis()
         resultData = "ringing=${RingService.ringing} playing=${RingService.playing()} stage=${x?.stage} id=${x?.alarmId} " +
-            "snoozed=${(x?.snoozeUntil ?: 0) > 0} armed=${s.armed.sorted()} alarms=${s.alarms.map { it.id + ":" + it.enabled }} events=${s.events().takeLast(6).joinToString(",") { it.getString("kind") + it.getInt("stage") }}"
+            "snoozed=${(x?.snoozeUntil ?: 0) > 0} armed=${s.armed.sorted()} alarms=${s.alarms.map { it.id + ":" + it.enabled }} events=${s.events().takeLast(6).joinToString(",") { it.getString("kind") + it.getInt("stage") }} " +
+            "timers=${Timers.all(c).map { t -> "${t.id}:${t.state}:${TimerLogic.left(t, now).let { if (it >= 0) (it + 999) / 1000 else -(-it / 1000) }}:${t.from}" }} " +
+            "tsound=${TimerService.playing} sw=${Timers.stopwatch(c).let { w -> (if (w.running) "run" else "stop") + ":" + w.elapsed(now) / 1000 + ":laps" + w.laps.size }}"
     }
 }

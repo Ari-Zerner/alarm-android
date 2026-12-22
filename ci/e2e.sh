@@ -171,6 +171,74 @@ adb install -r "$APK" >/dev/null; want "rings again after the update" 'ringing=t
 echo "== Keel's ring now"
 asleep; d --es op ring --es id now >/dev/null; want "rings now, screen off, one sound" 'ringing=true playing=bright stage=2 id=now' 15; clean
 
+echo "== timers (Ari, #alarm 8745: timer and stopwatch like the Clock app's)"
+awake() { adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard; sleep 1; }
+notes() { adb shell dumpsys notification --noredact | grep -oE "pkg=$PKG[^)]*tag=$1" | head -1; }
+awake; adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 2
+press "Timer"; seen "the timer tab opens on the keypad" "00h 00m 00s"; shot timer-keypad
+press "1"; press "3"; press "0"; seen "digits shift in from the right" "00h 01m 30s"
+press "Start"; want "Start starts it" 'timers=\[t[a-z0-9]+:run:(8[0-9]|90):alarm\]' 5; shot timer-card
+check "a running timer has a notification" '[ -n "$(notes timer)" ]'
+press "Pause"; want "Pause" 'timers=\[[a-z0-9]+:pause:' 5
+press "Resume"; want "Resume" 'timers=\[[a-z0-9]+:run:' 5
+press "Delete"; want "Delete" 'timers=\[\]' 5; check "and its notification goes" '[ -z "$(notes timer)" ]'
+press "Alarms"; seen "back to the alarms" "New alarm"; clean
+
+asleep; d --es op timer --es id tm --ei in 6 >/dev/null
+want "a timer rings when it's up, screen off" 'timers=\[tm:ring:[-0-9]+:alarm\] tsound=bright' 20; sleep 2
+check "on the alarm channel" 'adb shell dumpsys audio | grep state:started | grep -q USAGE_ALARM'
+check "time's up is on screen" '(for k in 1 2 3 4 5; do adb shell dumpsys activity activities | grep -q "ResumedActivity.*TimerUpActivity" && exit 0; sleep 2; done; exit 1)' || onscreen_why timer-missing
+shot timer-up; sleep 2
+want "it counts on in overtime" 'timers=\[tm:ring:-[1-9][0-9]*:alarm\] tsound=bright' 3
+press "\+1 min"; want "+1 min gives it another minute, quietly" 'timers=\[tm:run:(5[0-9]|60):alarm\] tsound= ' 5
+check "the sound stopped" '! adb shell dumpsys audio | grep state:started | grep -q USAGE_ALARM'
+d --es op tact --es id tm --es action stop >/dev/null; want "Stop puts one of ours back to its length" 'timers=\[tm:pause:6:alarm\]' 3; clean
+
+d --es op timer --es id tm --ei in 30 >/dev/null; sleep 2; d --es op tact --es id tm --es action pause >/dev/null
+want "paused" 'timers=\[tm:pause:2[4-9]:' 3; A=$(state | grep -oE 'timers=[^ ]*'); sleep 4
+check "a paused timer stands still" '[ "$A" = "$(state | grep -oE "timers=[^ ]*")" ]'
+d --es op tact --es id tm --es action resume >/dev/null; want "resumed, it counts down again" 'timers=\[tm:run:2[0-9]:' 3
+never "it doesn't ring early" 'tm:ring' 16; want "it rings on time" 'timers=\[tm:ring:.*tsound=bright' 15; clean
+
+d --es op timer --es id tm --ei in 15 >/dev/null; sleep 1
+adb shell run-as $PKG kill -9 "$(adb shell pidof $PKG)"; sleep 18      # no polling: the dump would start the app again
+want "a timer rings after the app was killed" 'timers=\[tm:ring:.*tsound=bright' 10
+adb shell run-as $PKG kill -9 "$(adb shell pidof $PKG)"; sleep 3
+want "and rings again when killed while ringing" 'timers=\[tm:ring:.*tsound=bright' 40; clean
+
+d --es op set --ei in 4 --ez one true --es sound loud >/dev/null; want "an alarm rings" 'ringing=true playing=loud' 12
+d --es op timer --es id tm --ei in 3 >/dev/null
+want "a timer that's up while an alarm rings stays quiet" 'ringing=true playing=loud .*timers=\[tm:ring:[-0-9]+:alarm\] tsound= ' 10
+never "and doesn't take over" 'tsound=bright|ringing=false' 4
+d --es op up >/dev/null; want "it rings once the alarm is answered" 'ringing=false.*tsound=bright' 5; clean
+
+E=android.intent.extra.alarm
+awake; adb shell input keyevent KEYCODE_HOME; sleep 1
+adb shell am start -W -a android.intent.action.SET_TIMER -p $PKG --ei $E.LENGTH 300 --es $E.MESSAGE Eggs --ez $E.SKIP_UI true 2>&1 | tail -3
+want "an assistant's set-timer request starts one" 'timers=\[t[a-z0-9]+:run:(29[0-9]|300):app\]' 5
+check "without opening the app" '! adb shell dumpsys activity activities | grep -q "ResumedActivity.*MainActivity"'
+check "with its notification" '[ -n "$(notes timer)" ]'
+adb shell am start -W -a android.intent.action.SET_TIMER -p $PKG 2>&1 | tail -1; seen "one without a length opens the keypad" "00h 00m 00s"; shot set-timer
+adb shell am start -W -a android.intent.action.SHOW_TIMERS -p $PKG >/dev/null 2>&1; seen "show-timers opens the timers" "Eggs"
+adb shell input keyevent KEYCODE_HOME; clean
+
+R=$(adb shell content call --uri content://com.arizerner.alarm.alarms --method timer_start --extra seconds:i:60 --extra label:s:x 2>&1)
+check "another app's timer request is refused" '[[ $R == *"ok=false"* ]]' || echo "     $R"
+check "and so is its list request" '[[ $(adb shell content call --uri content://com.arizerner.alarm.alarms --method timers 2>&1) == *"ok=false"* ]]'
+want "nothing started" 'timers=\[\]' 2
+
+echo "== stopwatch"
+awake; adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 2
+press "Stopwatch"; press "Start"; sleep 3; press "Lap"; seen "a lap is listed" "Lap 1"; shot stopwatch
+want "it runs" 'sw=run:[3-9]:laps1' 3
+check "with a notification" '[ -n "$(notes sw)" ]'
+adb shell run-as $PKG kill -9 "$(adb shell pidof $PKG)"; sleep 2
+want "it keeps time across the app being killed" 'sw=run:([5-9]|1[0-9]):laps1' 3
+adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 2; press "Stopwatch"; seen "and shows its laps again" "Lap 1"
+press "Pause"; want "Pause" 'sw=stop:[0-9]+:laps1' 3; press "Reset"; want "Reset" 'sw=stop:0:laps0' 3
+check "the notification goes" '[ -z "$(notes sw)" ]'
+press "Alarms"; adb shell input keyevent KEYCODE_HOME; clean
+
 echo "== another app can't read or change alarms"
 d --es op set --ei in 3000 --ei gap 60 >/dev/null
 check "reading is refused" 'adb shell content query --uri content://com.arizerner.alarm.alarms/alarms 2>&1 | grep -q "Only Keel may use this"'
