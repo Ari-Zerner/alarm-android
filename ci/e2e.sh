@@ -248,7 +248,10 @@ check "the lock screen is up" 'adb shell dumpsys window | grep -qiE "(KeyguardSh
 # uiautomator can't read a screen with a ticking countdown (it never goes idle), so: the posted notification, and a screenshot.
 check "the countdown is posted on that channel" 'adb shell dumpsys notification --noredact | grep -A30 "pkg=com.arizerner.alarm" | grep -q "channel=running"'
 shot timer-lockscreen
-adb shell settings put secure lock_screen_show_silent_notifications 1; adb shell locksettings set-disabled "${LK:-true}"; awake; clean
+promoted() { local f; for f in $(adb shell dumpsys notification --noredact | grep -A40 "pkg=com.arizerner.alarm" | grep -oE "flags=0x[0-9a-fA-F]+" | cut -d= -f2); do (( f & 0x40000 )) && return 0; done; return 1; }
+check "Android 16 shows it as a Live Update (FLAG_PROMOTED_ONGOING: chip and top of the lock screen)" promoted || adb shell dumpsys notification --noredact | grep -A40 "pkg=com.arizerner.alarm" | grep -iE "flags=|promot" | head -6
+adb shell settings put secure lock_screen_show_silent_notifications 1; adb shell locksettings set-disabled "${LK:-true}"; awake
+adb shell input keyevent KEYCODE_HOME; sleep 2; shot timer-chip; clean
 
 echo "== stopwatch"
 awake; adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 2

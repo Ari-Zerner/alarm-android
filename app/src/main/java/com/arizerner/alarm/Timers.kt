@@ -13,6 +13,7 @@ import android.content.pm.ServiceInfo
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.net.Uri
+import android.os.Build
 import android.os.CombinedVibration
 import android.os.Handler
 import android.os.IBinder
@@ -147,6 +148,12 @@ object Timers {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     private fun swPI(c: Context, op: String): PendingIntent = PendingIntent.getBroadcast(c, 0,
         Intent(c, TimerReceiver::class.java).setAction("sw").setData(Uri.parse("sw:$op")).putExtra("op", op), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    /**
+     * Asks Android 16+ to show it as a Live Update: a status-bar chip with the countdown and the top of the lock screen, like the
+     * Clock app's (Ari tapped "Do the chip", #apps 2026-12-22). It must stay ongoing, titled, uncolorized and without custom views.
+     */
+    private fun Notification.Builder.promoted() = apply { if (Build.VERSION.SDK_INT >= 36) setRequestPromotedOngoing(true) }
+
     private fun action(name: String, p: PendingIntent) = Notification.Action.Builder(null, name, p).build()
 
     /** The recipes app's labels are "what · Recipe, step N": the action is the title, the recipe goes underneath. */
@@ -162,7 +169,7 @@ object Timers {
                 .setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PUBLIC).setContentIntent(openTimer(c, t))
                 .setSortKey(t.id)
             when (t.state) {
-                TimerLogic.RUN -> b.setOngoing(true).setUsesChronometer(true).setChronometerCountDown(true).setWhen(t.endAt).setShowWhen(true)
+                TimerLogic.RUN -> b.promoted().setOngoing(true).setUsesChronometer(true).setChronometerCountDown(true).setWhen(t.endAt).setShowWhen(true)
                     .setCategory(Notification.CATEGORY_STOPWATCH)
                     .addAction(action("Pause", actPI(c, t.id, "pause"))).addAction(action("+1 min", actPI(c, t.id, "add")))
                     .addAction(action("Cancel", actPI(c, t.id, "cancel")))
@@ -188,7 +195,7 @@ object Timers {
         if (s.elapsed(now) == 0L && !s.running) return n.cancel("sw", 1)
         val b = Notification.Builder(c, RUN_CH).setSmallIcon(R.drawable.ic_stopwatch).setContentTitle("Stopwatch").setOngoing(true)
             .setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PUBLIC).setContentIntent(open(c, 7, tab = 2)).setSortKey("~sw")
-        if (s.running) b.setUsesChronometer(true).setWhen(now - s.elapsed(now)).setShowWhen(true).setCategory(Notification.CATEGORY_STOPWATCH)
+        if (s.running) b.promoted().setUsesChronometer(true).setWhen(now - s.elapsed(now)).setShowWhen(true).setCategory(Notification.CATEGORY_STOPWATCH)
             .setContentText(if (s.laps.isEmpty()) null else "Lap ${s.laps.size + 1}")
             .addAction(action("Pause", swPI(c, "pause"))).addAction(action("Lap", swPI(c, "lap")))
         else b.setShowWhen(false).setContentText("Paused · ${Stopwatch.text(s.elapsed(now))}")
