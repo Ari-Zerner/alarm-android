@@ -152,7 +152,8 @@ object Timers {
      * Asks Android 16+ to show it as a Live Update: a status-bar chip with the countdown and the top of the lock screen, like the
      * Clock app's (Ari tapped "Do the chip", #apps 2026-12-22). It must stay ongoing, titled, uncolorized and without custom views.
      */
-    private fun Notification.Builder.promoted() = apply { if (Build.VERSION.SDK_INT >= 36) setRequestPromotedOngoing(true) }
+    // setRequestPromotedOngoing() arrived in Android 16 QPR2 (API 36.1); the extra it sets works on any build, and older ones ignore it.
+    private fun Notification.Builder.promoted() = apply { if (Build.VERSION.SDK_INT >= 36) extras.putBoolean("android.requestPromotedOngoing", true) }
 
     private fun action(name: String, p: PendingIntent) = Notification.Action.Builder(null, name, p).build()
 
