@@ -230,10 +230,11 @@ want "nothing started" 'timers=\[\]' 2
 echo "== stopwatch"
 awake; adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 2
 press "Stopwatch"; press "Start"; sleep 3; press "Lap"; seen "a lap is listed" "Lap 1"; shot stopwatch
-want "it runs" 'sw=run:[3-9]:laps1' 3
+swsec() { state | grep -oE 'sw=run:[0-9]+' | grep -oE '[0-9]+$'; }      # the emulator's taps are slow: compare, don't guess
+want "it runs" 'sw=run:([3-9]|[1-9][0-9]):laps1' 3
 check "with a notification" '[ -n "$(notes sw)" ]'
-adb shell run-as $PKG kill -9 "$(adb shell pidof $PKG)"; sleep 2
-want "it keeps time across the app being killed" 'sw=run:([5-9]|1[0-9]):laps1' 3
+S=$(swsec); adb shell run-as $PKG kill -9 "$(adb shell pidof $PKG)"; sleep 4
+check "it keeps time across the app being killed" '[ -n "$S" ] && [ "$(swsec)" -ge $((S + 3)) ] && [[ $(state) == *laps1* ]]'
 adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 2; press "Stopwatch"; seen "and shows its laps again" "Lap 1"
 press "Pause"; want "Pause" 'sw=stop:[0-9]+:laps1' 3; press "Reset"; want "Reset" 'sw=stop:0:laps0' 3
 check "the notification goes" '[ -z "$(notes sw)" ]'
