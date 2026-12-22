@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 /** Steady digits, so a running time doesn't jitter sideways. */
-private val digits = TextStyle(fontFeatureSettings = "tnum")
+private val digits @Composable get() = LocalTextStyle.current.merge(TextStyle(fontFeatureSettings = "tnum"))
 
 /** Timers, like the Clock app's: the keypad when there are none (or Add timer), otherwise a card per timer. */
 @Composable
