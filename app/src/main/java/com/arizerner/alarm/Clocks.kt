@@ -7,10 +7,12 @@ package com.arizerner.alarm
  * A timer is RUN (endAt = when it's up), PAUSE (left = ms to go) or RING (endAt = when it went off; it counts on in overtime).
  * length is what it was set to, for Reset; total grows with +1 min, for the progress bar.
  * once: started by another app or an assistant, so Stop removes it instead of resetting it (as the Clock app does).
+ * open: an intent URI back into the app that started it (a recipe step), opened by tapping its notification; "" = this app.
  */
 data class Timer(
     val id: String, val label: String = "", val length: Long, val total: Long = length, val state: String = TimerLogic.RUN,
     val endAt: Long = 0, val left: Long = length, val from: String = "alarm", val once: Boolean = false,
+    val open: String = "",
 )
 
 object TimerLogic {
@@ -22,8 +24,8 @@ object TimerLogic {
     const val MAX = (99 * 3600 + 99 * 60 + 99) * 1000L
     val ACTIONS = listOf("pause", "resume", "add", "cancel", "stop", "reset")
 
-    fun start(id: String, ms: Long, label: String, from: String, once: Boolean, now: Long) =
-        Timer(id, label, ms, ms, RUN, now + ms, ms, from, once)
+    fun start(id: String, ms: Long, label: String, from: String, once: Boolean, now: Long, open: String = "") =
+        Timer(id, label, ms, ms, RUN, now + ms, ms, from, once, open)
 
     /** ms to go; negative = how long it's been up. */
     fun left(t: Timer, now: Long) = when (t.state) { RUN -> t.endAt - now; PAUSE -> t.left; else -> t.endAt - now }

@@ -132,6 +132,23 @@ object TimerApi {
         }
     }
 
+    /**
+     * The caller's optional "open" (an intent URI back to, say, the recipe step) is kept only if it names an activity in the
+     * caller's own package, with no URI grants or selector, so a timer can't be used to open anything else with this app's rights.
+     */
+    fun openFor(from: String, u: String?): String {
+        if (u.isNullOrBlank() || u.length > 2000) return ""
+        val pkg = when (from) { "recipes" -> RECIPES; "keel" -> "com.arizerner.keel"; else -> return "" }
+        return runCatching {
+            val i = Intent.parseUri(u, Intent.URI_INTENT_SCHEME)
+            val target = i.component?.packageName ?: i.`package`
+            if (i.selector != null || target != pkg || (i.`package` ?: pkg) != pkg) return ""
+            i.setPackage(pkg)
+            i.setFlags(0)
+            i.toUri(Intent.URI_INTENT_SCHEME)
+        }.getOrDefault("")
+    }
+
     @Suppress("DEPRECATION") private fun num(b: Bundle, k: String): Long? = (b.get(k) as? Number)?.toLong()      // Int or Long
     private fun answer(ok: Boolean, m: String) = Bundle().apply { putBoolean("ok", ok); putString("message", m) }
 
@@ -143,7 +160,7 @@ object TimerApi {
                 val secs = num(b, "seconds") ?: throw KeelApi.Bad("No seconds")
                 if (secs !in 1L..86_399L) throw KeelApi.Bad("Seconds must be 1 to 86399")
                 val t = Timers.start(c, secs * 1000, b.getString("label").orEmpty().take(140), from, once = true,
-                    id = b.getString("id")?.takeIf { Regex("[a-z0-9-]{1,40}").matches(it) })
+                    id = b.getString("id")?.takeIf { Regex("[a-z0-9-]{1,40}").matches(it) }, open = openFor(from, b.getString("open")))
                 answer(true, "Started").apply { putString("id", t.id) }
             }
             "timers" -> answer(true, "").apply { putString("json", Timers.json(c)) }

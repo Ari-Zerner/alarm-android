@@ -36,13 +36,13 @@ object Timers {
     fun all(c: Context): List<Timer> = synchronized(lock) {
         JSONArray(prefs(c).getString("list", "[]")).let { a -> (0 until a.length()).map { a.getJSONObject(it).run {
             Timer(getString("id"), optString("label"), getLong("length"), getLong("total"), getString("state"), optLong("endAt"),
-                optLong("left"), optString("from", "alarm"), optBoolean("once"))
+                optLong("left"), optString("from", "alarm"), optBoolean("once"), optString("open"))
         } } }
     }
     private fun save(c: Context, l: List<Timer>) = synchronized(lock) {
         prefs(c).edit().putString("list", JSONArray(l.map {
             JSONObject().put("id", it.id).put("label", it.label).put("length", it.length).put("total", it.total).put("state", it.state)
-                .put("endAt", it.endAt).put("left", it.left).put("from", it.from).put("once", it.once)
+                .put("endAt", it.endAt).put("left", it.left).put("from", it.from).put("once", it.once).put("open", it.open)
         }).toString()).commit()
     }
     fun stopwatch(c: Context): Stopwatch = synchronized(lock) { prefs(c).getString("sw", null) }?.let { s ->
@@ -55,11 +55,11 @@ object Timers {
     fun get(c: Context, id: String) = all(c).find { it.id == id }
 
     /** Starts a timer. A given id is used if it's free (Keel's requests carry one). */
-    fun start(c: Context, ms: Long, label: String, from: String, once: Boolean, id: String? = null): Timer {
+    fun start(c: Context, ms: Long, label: String, from: String, once: Boolean, id: String? = null, open: String = ""): Timer {
         val have = all(c)
         val tid = id?.takeIf { x -> have.none { it.id == x } } ?: generateSequence { "t" + java.lang.Long.toString(System.nanoTime() % 2_000_000_000L, 36) }
             .first { x -> have.none { it.id == x } }
-        val t = TimerLogic.start(tid, ms.coerceIn(1000, TimerLogic.MAX), label.trim().take(140), from, once, System.currentTimeMillis())
+        val t = TimerLogic.start(tid, ms.coerceIn(1000, TimerLogic.MAX), label.trim().take(140), from, once, System.currentTimeMillis(), open)
         save(c, have + t)
         Store(c).log("timer $tid started (${ms / 1000} s, from $from)")
         sync(c, "timer started")
@@ -84,6 +84,16 @@ object Timers {
         Intent(c, TimerReceiver::class.java).setAction("due").setData(Uri.parse("timer:$id")), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     fun open(c: Context, code: Int, tab: Int = 1): PendingIntent = PendingIntent.getActivity(c, code,
         Intent(c, MainActivity::class.java).putExtra("tab", tab).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    /**
+     * Where tapping a timer's notification goes: back to the recipe step that started it (the caller's own intent, checked when
+     * it was given: TimerApi.openFor), else this app's Timer tab. Suggested by @apps, 2026-12-22, so handing timers over doesn't
+     * lose the way back to the recipe.
+     */
+    fun openTimer(c: Context, t: Timer): PendingIntent = t.open.takeIf { it.isNotEmpty() }?.let { u ->
+        runCatching { PendingIntent.getActivity(c, 100 + (t.id.hashCode() and 0xffff), Intent.parseUri(u, Intent.URI_INTENT_SCHEME)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) }.getOrNull()
+    } ?: open(c, 6)
 
     /**
      * Makes everything match the stored timers: fires the ones that are up, hands Android the running ones, cancels the rest,
@@ -137,7 +147,7 @@ object Timers {
         for (t in l) {
             if (TimerLogic.loud(t, now)) continue                  // the ringing notification covers it
             val b = Notification.Builder(c, "timers").setSmallIcon(R.drawable.ic_timer).setContentTitle(title(t)).setSubText(sub(t))
-                .setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PUBLIC).setContentIntent(open(c, 6))
+                .setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PUBLIC).setContentIntent(openTimer(c, t))
                 .setSortKey(t.id)
             when (t.state) {
                 TimerLogic.RUN -> b.setOngoing(true).setUsesChronometer(true).setChronometerCountDown(true).setWhen(t.endAt).setShowWhen(true)
