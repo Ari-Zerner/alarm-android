@@ -242,10 +242,12 @@ echo "== a running timer shows on the lock screen, even with silent notification
 adb shell settings put secure lock_screen_show_silent_notifications 0
 d --es op timer --es id lk --ei in 600 --es label Pasta >/dev/null
 check "its channel is normal importance and makes no sound" 'adb shell dumpsys notification | grep -qE "mId=.running.*mImportance=3.*mSound=null"' || adb shell dumpsys notification | grep -E "mId=.running" | head -2
+LK=$(adb shell locksettings get-disabled | tr -d '\r'); adb shell locksettings set-disabled false   # a swipe lock screen; the emulator has none
 asleep; adb shell input keyevent KEYCODE_WAKEUP; sleep 2
+check "the lock screen is up" 'adb shell dumpsys window | grep -qiE "(KeyguardShowing|mShowingLockscreen|isKeyguardShowing)[=:] ?true"' || shot no-lockscreen
 seen "the countdown is on the lock screen" "Pasta"; shot timer-lockscreen
 seen "with its buttons" "Pause"
-adb shell settings put secure lock_screen_show_silent_notifications 1; awake; clean
+adb shell settings put secure lock_screen_show_silent_notifications 1; adb shell locksettings set-disabled "${LK:-true}"; awake; clean
 
 echo "== stopwatch"
 awake; adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 2
