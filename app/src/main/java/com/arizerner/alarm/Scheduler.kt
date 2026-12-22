@@ -120,6 +120,9 @@ class HeadsUpReceiver : BroadcastReceiver() {
 class RearmReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         if (i.action in setOf(Intent.ACTION_LOCKED_BOOT_COMPLETED, Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED,
-                Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED)) Scheduler.rearm(c, i.action!!.substringAfterLast('.'))
+                Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED)) {
+            Scheduler.rearm(c, i.action!!.substringAfterLast('.'))
+            runCatching { Timers.sync(c, i.action!!.substringAfterLast('.')) }.onFailure { Store(c).log("timers: $it") }     // after alarms: never in their way
+        }
     }
 }

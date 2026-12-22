@@ -56,6 +56,7 @@ class RingService : Service() {
         sound.start(stage, a)
         store.log("ringing $id stage ${stage + 1}"); store.event("rang", s)
         Scheduler.rearm(this, "ringing")
+        runCatching { TimerService.alarmStarted() }                // an alarm comes before any timer
         h.postDelayed({ timedOut() }, s.ringUntil - now)
         onChange?.invoke()
     }
