@@ -16,7 +16,7 @@ never() { local k s=""; for ((k = 0; k < $3; k++)); do s=$(state); [[ $s =~ $2 ]
 check() { if eval "$2"; then ok "$1"; else bad "$1"; return 1; fi; }
 # The screen as text, and a tap on whatever carries that text: positions differ between screens.
 # A just-booted emulator often shows "Pixel Launcher isn't responding" over the app (run 49316920467): tap Wait and read again.
-dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml; }
+dump() { adb shell rm -f /sdcard/ui.xml; adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml 2>/dev/null; }   # no stale screen if the dump fails
 ui() {
     local x k b; x=$(dump)
     for k in 1 2 3; do
@@ -245,8 +245,9 @@ check "its channel is normal importance and makes no sound" 'adb shell dumpsys n
 LK=$(adb shell locksettings get-disabled | tr -d '\r'); adb shell locksettings set-disabled false   # a swipe lock screen; the emulator has none
 asleep; adb shell input keyevent KEYCODE_WAKEUP; sleep 2
 check "the lock screen is up" 'adb shell dumpsys window | grep -qiE "(KeyguardShowing|mShowingLockscreen|isKeyguardShowing)[=:] ?true"' || shot no-lockscreen
-seen "the countdown is on the lock screen" "Pasta"; shot timer-lockscreen
-seen "with its buttons" "Pause"
+# uiautomator can't read a screen with a ticking countdown (it never goes idle), so: the posted notification, and a screenshot.
+check "the countdown is posted on that channel" 'adb shell dumpsys notification --noredact | grep -A30 "pkg=com.arizerner.alarm" | grep -q "channel=running"'
+shot timer-lockscreen
 adb shell settings put secure lock_screen_show_silent_notifications 1; adb shell locksettings set-disabled "${LK:-true}"; awake; clean
 
 echo "== stopwatch"
