@@ -109,6 +109,59 @@ object KeelApi {
     }
 }
 
+/**
+ * Timers for other apps through the provider (Ari, #alarm 8745, 2026-12-21: "Make sure the timers interoperate with @recipes
+ * app"): only Keel and the recipes app, each recognised by its signing key. Spec: /root/ops/handoffs/20261222-alarm-timers-recipes.md.
+ */
+object TimerApi {
+    private const val RECIPES = "com.arizerner.recipes"
+    private const val RECIPES_CERT = "4a9c98aa83c2b06482bc30d00b7fe395864e81bf91e589af362a68da649fcbe1"
+    val METHODS = setOf("timer_start", "timers", "timer_act")
+
+    fun isRecipes(c: Context, pkg: String?) = pkg == RECIPES && runCatching {
+        c.packageManager.hasSigningCertificate(RECIPES, RECIPES_CERT.chunked(2).map { it.toInt(16).toByte() }.toByteArray(), PackageManager.CERT_INPUT_SHA256)
+    }.getOrDefault(false)
+
+    /** "keel", "recipes", or null for anyone else. Goes by the calling uid's packages, not only the name the caller gives. */
+    fun who(c: Context, claimed: String?): String? {
+        val pkgs = c.packageManager.getPackagesForUid(Binder.getCallingUid())?.toList().orEmpty().ifEmpty { listOfNotNull(claimed) }
+        return when {
+            pkgs.any { KeelApi.isKeel(c, it) } -> "keel"
+            pkgs.any { isRecipes(c, it) } -> "recipes"
+            else -> null
+        }
+    }
+
+    @Suppress("DEPRECATION") private fun num(b: Bundle, k: String): Long? = (b.get(k) as? Number)?.toLong()      // Int or Long
+    private fun answer(ok: Boolean, m: String) = Bundle().apply { putBoolean("ok", ok); putString("message", m) }
+
+    /** Main thread. */
+    fun call(c: Context, method: String, b: Bundle, from: String?): Bundle = try {
+        if (from == null) answer(false, "Only Keel and the recipes app may use timers")
+        else when (method) {
+            "timer_start" -> {
+                val secs = num(b, "seconds") ?: throw KeelApi.Bad("No seconds")
+                if (secs !in 1L..86_399L) throw KeelApi.Bad("Seconds must be 1 to 86399")
+                val t = Timers.start(c, secs * 1000, b.getString("label").orEmpty().take(140), from, once = true,
+                    id = b.getString("id")?.takeIf { Regex("[a-z0-9-]{1,40}").matches(it) })
+                answer(true, "Started").apply { putString("id", t.id) }
+            }
+            "timers" -> answer(true, "").apply { putString("json", Timers.json(c)) }
+            else -> {
+                val id = b.getString("id") ?: throw KeelApi.Bad("No timer id")
+                val a = b.getString("action")?.takeIf { it in TimerLogic.ACTIONS } ?: throw KeelApi.Bad("Unknown action")
+                if (!Timers.act(c, id, a)) throw KeelApi.Bad("No such timer")
+                answer(true, "Done")
+            }
+        }
+    } catch (e: KeelApi.Bad) {
+        answer(false, e.message!!)
+    } catch (e: Exception) {
+        Store(c).log("timer request failed: $e")
+        answer(false, "The alarm app hit an error")
+    }
+}
+
 /** The "Ask Keel" box. It hands Ari's words to the Keel app and never claims an alarm is set until Keel reports back. */
 object Jots {
     const val PATIENCE = 2 * 60_000L
@@ -183,11 +236,20 @@ class AlarmProvider : ContentProvider() {
     }
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
+        if (method in TimerApi.METHODS) {
+            val from = TimerApi.who(context!!, callingPackage)
+            return main { TimerApi.call(context!!, method, extras ?: Bundle(), from) }
+        }
         check()
         if (method == "jot_result") return Bundle().apply { putBoolean("ok", Jots.result(context!!, extras ?: Bundle())) }
         // Keel passes every alarm request through (Ari, #alarm 8590, 2026-12-21: "Just pass-through"); this app decides.
         if (method !in KeelApi.OPS) return Bundle().apply { putBoolean("ok", false); putLong("next", 0); putString("message", "This alarm app doesn't know \"$method\"; update it") }
-        val t = FutureTask(Callable { KeelApi.apply(context!!, method, extras ?: Bundle()) })
+        return main { KeelApi.apply(context!!, method, extras ?: Bundle()) }
+    }
+
+    /** Runs a request on the main thread, where the app's other changes happen. */
+    private fun main(f: () -> Bundle): Bundle {
+        val t = FutureTask(Callable(f))
         val id = Binder.clearCallingIdentity()
         try {
             if (Looper.myLooper() == Looper.getMainLooper()) t.run() else Handler(Looper.getMainLooper()).post(t)
