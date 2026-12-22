@@ -61,9 +61,13 @@ private fun TimerCard(t: Timer, now: Long, act: (String, String) -> Unit) {
         Column(Modifier.padding(16.dp, 8.dp, 16.dp, 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(t.label.ifBlank { "Timer" }, style = MaterialTheme.typography.titleMedium)
+                    // The recipes app's labels are "Simmer · Beef stroganoff, step 5": the name, then the recipe smaller.
+                    Text(Timers.title(t), style = MaterialTheme.typography.titleMedium)
+                    Timers.sub(t)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = LocalContentColor.current.copy(alpha = .7f)) }
                     Text(if (ring) "Time's up" else "${TimerLogic.text(t.length)} timer", style = MaterialTheme.typography.bodyMedium)
                 }
+                val c = androidx.compose.ui.platform.LocalContext.current
+                Timers.openIntent(t)?.let { i -> TextButton({ runCatching { c.startActivity(i) } }) { Text(Timers.openLabel(t)) } }
                 TextButton({ act(t.id, "cancel") }) { Text("Delete") }
             }
             Text(TimerLogic.text(TimerLogic.left(t, now)), fontSize = 56.sp, fontWeight = FontWeight.Light, style = digits,

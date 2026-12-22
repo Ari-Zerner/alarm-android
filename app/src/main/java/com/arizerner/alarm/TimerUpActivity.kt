@@ -42,7 +42,8 @@ class TimerUpActivity : ComponentActivity() {
             ) {
                 Text("Time's up", color = Color(0xFFFFB27A), fontSize = 22.sp)
                 for (t in up.take(4)) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(t.label.ifBlank { "Timer" }, color = Color.White, fontSize = 20.sp, textAlign = TextAlign.Center)
+                    Text(Timers.title(t), color = Color.White, fontSize = 20.sp, textAlign = TextAlign.Center)
+                    Timers.sub(t)?.let { Text(it, color = Color.White.copy(alpha = .7f), fontSize = 15.sp, textAlign = TextAlign.Center) }
                     Text(TimerLogic.text(TimerLogic.left(t, now)), color = Color.White, fontSize = if (up.size > 1) 44.sp else 72.sp, fontWeight = FontWeight.Light)
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         OutlinedButton({ Timers.act(this@TimerUpActivity, t.id, "add"); tick++ }, Modifier.height(64.dp),
@@ -50,10 +51,20 @@ class TimerUpActivity : ComponentActivity() {
                         Button({ Timers.act(this@TimerUpActivity, t.id, "stop"); tick++ }, Modifier.height(64.dp).widthIn(min = 140.dp),
                             colors = ButtonDefaults.buttonColors(Color(0xFFFFB27A), Color(0xFF4A2300))) { Text("Stop", fontSize = 20.sp) }
                     }
+                    Timers.openIntent(t)?.let { i -> TextButton({ openOver(i) }) { Text(Timers.openLabel(t), color = Color(0xFFFFB27A), fontSize = 16.sp) } }
                 }
                 if (up.size > 4) Text("and ${up.size - 4} more", color = Color.White)
             }
         }
+    }
+
+    /** Opens the recipe, asking to unlock first if the phone is locked; the timer keeps ringing until Stop. */
+    private fun openOver(i: android.content.Intent) {
+        val km = getSystemService(android.app.KeyguardManager::class.java)
+        if (!km.isKeyguardLocked) { runCatching { startActivity(i) }; return }
+        km.requestDismissKeyguard(this, object : android.app.KeyguardManager.KeyguardDismissCallback() {
+            override fun onDismissSucceeded() { runCatching { startActivity(i) } }
+        })
     }
 
     override fun onResume() { super.onResume(); showing = true }

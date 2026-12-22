@@ -90,10 +90,15 @@ object Timers {
      * it was given: TimerApi.openFor), else this app's Timer tab. Suggested by @apps, 2026-12-22, so handing timers over doesn't
      * lose the way back to the recipe.
      */
-    fun openTimer(c: Context, t: Timer): PendingIntent = t.open.takeIf { it.isNotEmpty() }?.let { u ->
-        runCatching { PendingIntent.getActivity(c, 100 + (t.id.hashCode() and 0xffff), Intent.parseUri(u, Intent.URI_INTENT_SCHEME)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) }.getOrNull()
+    fun openTimer(c: Context, t: Timer): PendingIntent = openIntent(t)?.let { i ->
+        runCatching { PendingIntent.getActivity(c, 100 + (t.id.hashCode() and 0xffff), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) }.getOrNull()
     } ?: open(c, 6)
+
+    /** The way back into the app that started the timer ("Open recipe"), or null. */
+    fun openIntent(t: Timer): Intent? = t.open.takeIf { it.isNotEmpty() }?.let { u ->
+        runCatching { Intent.parseUri(u, Intent.URI_INTENT_SCHEME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }.getOrNull()
+    }
+    fun openLabel(t: Timer) = if (t.from == "recipes") "Open recipe" else "Open"
 
     /**
      * Makes everything match the stored timers: fires the ones that are up, hands Android the running ones, cancels the rest,
@@ -139,7 +144,7 @@ object Timers {
 
     /** The recipes app's labels are "what · Recipe, step N": the action is the title, the recipe goes underneath. */
     fun title(t: Timer) = t.label.substringBefore(" · ").ifBlank { "Timer" }
-    private fun sub(t: Timer) = t.label.substringAfter(" · ", "").ifBlank { null }
+    fun sub(t: Timer) = t.label.substringAfter(" · ", "").ifBlank { null }
 
     private fun notes(c: Context, l: List<Timer>, now: Long) {
         val n = nm(c)

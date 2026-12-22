@@ -23,7 +23,8 @@ class DebugReceiver : BroadcastReceiver() {
             "delete" -> Scheduler.delete(c, id, "debug")
             "wipe" -> { s.alarms.forEach { Scheduler.delete(c, it.id, "debug") }; Timers.wipe(c) }
             // Timers: start one due in `in` seconds (once = started by another app), act on one, or work the stopwatch.
-            "timer" -> Timers.start(c, i.getIntExtra("in", 60) * 1000L, "Test", "alarm", i.getBooleanExtra("once", false), id)
+            "timer" -> Timers.start(c, i.getIntExtra("in", 60) * 1000L, i.getStringExtra("label") ?: "Test", i.getStringExtra("from") ?: "alarm",
+                i.getBooleanExtra("once", false), id, open = i.getStringExtra("open") ?: "")
             "tact" -> Timers.act(c, id, i.getStringExtra("action") ?: "stop")
             "sw" -> Timers.sw(c, i.getStringExtra("action") ?: "start")
             "snooze" -> RingService.snooze(c)
