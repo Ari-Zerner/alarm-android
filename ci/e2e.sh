@@ -196,11 +196,12 @@ d --es op tact --es id tm --es action stop >/dev/null; want "Stop puts one of ou
 
 # == A recipe's timer: its name, the recipe smaller underneath, and Open recipe on the ring screen (asks of @recipes, 2026-12-22)
 OPEN='intent:#Intent;component=com.arizerner.alarm/.MainActivity;end'
-d --es op timer --es id rt --ei in 4 --es from recipes --ez once true --es label "'Simmer · Beef stroganoff, step 5'" --es open "'$OPEN'" >/dev/null   # quoted again for adb's remote shell
-want "a recipe timer rings" 'timers=\[rt:ring:[-0-9]+:recipes\]' 15; sleep 2
+asleep; d --es op timer --es id rt --ei in 4 --es from recipes --ez once true --es label "'Simmer · Beef stroganoff, step 5'" --es open "'$OPEN'" >/dev/null   # quoted again for adb's remote shell
+want "a recipe timer rings" 'timers=\[rt:ring:[-0-9]+:recipes\]' 15
+check "its ring screen is up" '(for k in 1 2 3 4 5; do adb shell dumpsys activity activities | grep -q "ResumedActivity.*TimerUpActivity" && exit 0; sleep 2; done; exit 1)' || onscreen_why recipe-timer-missing
 seen "the ring screen names what's timed" "Simmer"; seen "and the recipe underneath" "Beef stroganoff, step 5"
 press "Open recipe"
-check "Open recipe opens where the timer came from" '(for k in 1 2 3 4 5; do adb shell dumpsys activity activities | grep -q "ResumedActivity.*MainActivity" && exit 0; sleep 1; done; exit 1)'
+check "Open recipe opens where the timer came from" '(for k in 1 2 3 4 5; do adb shell dumpsys activity activities | grep -q "ResumedActivity.*/\.MainActivity" && exit 0; sleep 1; done; exit 1)'
 d --es op tact --es id rt --es action add >/dev/null; want "+1 min while ringing runs one more minute, quietly" 'timers=\[rt:run:(5[0-9]|60):recipes\] tsound= ' 5
 d --es op tact --es id rt --es action stop >/dev/null; want "Stop removes another app's timer" 'timers=\[\]' 3; clean
 
