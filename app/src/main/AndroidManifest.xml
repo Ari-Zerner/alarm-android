@@ -10,7 +10,6 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
     <queries>
         <package android:name="com.arizerner.keel" />
-        <package android:name="com.arizerner.recipes" />
     </queries>
 
     <application android:label="Alarm" android:icon="@mipmap/ic_launcher" android:theme="@style/App"
@@ -78,7 +77,7 @@
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
         </service>
-        <!-- Read-only list of alarms; the provider only answers the Keel app, plus timers for the recipes app (both checked by signing key). -->
+        <!-- Read-only list of alarms; the provider only answers the Keel app, plus timers for Keel (checked by signing key). -->
         <provider android:name=".AlarmProvider" android:authorities="com.arizerner.alarm.alarms" android:exported="true" />
     </application>
 </manifest>

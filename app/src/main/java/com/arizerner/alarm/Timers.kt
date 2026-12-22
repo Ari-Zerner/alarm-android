@@ -217,7 +217,7 @@ object Timers {
         all(c).filter { it.state == TimerLogic.RING && it.endAt <= now }.forEach { act(c, it.id, action) }
     }
 
-    /** For Keel and the recipes app: every timer, including those started here. */
+    /** For Keel: every timer, including those started here. */
     fun json(c: Context): String {
         val now = System.currentTimeMillis()
         return JSONArray(all(c).map { t ->

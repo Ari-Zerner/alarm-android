@@ -110,24 +110,17 @@ object KeelApi {
 }
 
 /**
- * Timers for other apps through the provider (Ari, #alarm 8745, 2026-12-21: "Make sure the timers interoperate with @recipes
- * app"): only Keel and the recipes app, each recognised by its signing key. Spec: /root/ops/handoffs/20261222-alarm-timers-recipes.md.
+ * Timers through the provider, for Keel only (recognised by its signing key). Apps run their own timers (Ari, #alarm 8760,
+ * 2026-12-21: "They should be independent. Timers should show up in notifications like system timers do, for both apps").
  */
 object TimerApi {
-    private const val RECIPES = "com.arizerner.recipes"
-    private const val RECIPES_CERT = "4a9c98aa83c2b06482bc30d00b7fe395864e81bf91e589af362a68da649fcbe1"
     val METHODS = setOf("timer_start", "timers", "timer_act")
 
-    fun isRecipes(c: Context, pkg: String?) = pkg == RECIPES && runCatching {
-        c.packageManager.hasSigningCertificate(RECIPES, RECIPES_CERT.chunked(2).map { it.toInt(16).toByte() }.toByteArray(), PackageManager.CERT_INPUT_SHA256)
-    }.getOrDefault(false)
-
-    /** "keel", "recipes", or null for anyone else. Goes by the calling uid's packages, not only the name the caller gives. */
+    /** "keel", or null for anyone else. Goes by the calling uid's packages, not only the name the caller gives. */
     fun who(c: Context, claimed: String?): String? {
         val pkgs = c.packageManager.getPackagesForUid(Binder.getCallingUid())?.toList().orEmpty().ifEmpty { listOfNotNull(claimed) }
         return when {
             pkgs.any { KeelApi.isKeel(c, it) } -> "keel"
-            pkgs.any { isRecipes(c, it) } -> "recipes"
             else -> null
         }
     }
@@ -138,7 +131,7 @@ object TimerApi {
      */
     fun openFor(from: String, u: String?): String {
         if (u.isNullOrBlank() || u.length > 2000) return ""
-        val pkg = when (from) { "recipes" -> RECIPES; "keel" -> "com.arizerner.keel"; else -> return "" }
+        val pkg = when (from) { "keel" -> "com.arizerner.keel"; else -> return "" }
         return runCatching {
             val i = Intent.parseUri(u, Intent.URI_INTENT_SCHEME)
             val target = i.component?.packageName ?: i.`package`
@@ -154,7 +147,7 @@ object TimerApi {
 
     /** Main thread. */
     fun call(c: Context, method: String, b: Bundle, from: String?): Bundle = try {
-        if (from == null) answer(false, "Only Keel and the recipes app may use timers")
+        if (from == null) answer(false, "Only Keel may use timers here")
         else when (method) {
             "timer_start" -> {
                 val secs = num(b, "seconds") ?: throw KeelApi.Bad("No seconds")
