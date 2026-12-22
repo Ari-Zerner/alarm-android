@@ -238,6 +238,15 @@ check "another app's timer request is refused" '[[ $R == *"ok=false"* ]]' || ech
 check "and so is its list request" '[[ $(adb shell content call --uri content://com.arizerner.alarm.alarms --method timers 2>&1) == *"ok=false"* ]]'
 want "nothing started" 'timers=\[\]' 2
 
+echo "== a running timer shows on the lock screen, even with silent notifications hidden there (Ari, #apps 2026-12-22)"
+adb shell settings put secure lock_screen_show_silent_notifications 0
+d --es op timer --es id lk --ei in 600 --es label Pasta >/dev/null
+check "its channel is normal importance and makes no sound" 'adb shell dumpsys notification | grep -qE "mId=.running.*mImportance=3.*mSound=null"' || adb shell dumpsys notification | grep -E "mId=.running" | head -2
+asleep; adb shell input keyevent KEYCODE_WAKEUP; sleep 2
+seen "the countdown is on the lock screen" "Pasta"; shot timer-lockscreen
+seen "with its buttons" "Pause"
+adb shell settings put secure lock_screen_show_silent_notifications 1; awake; clean
+
 echo "== stopwatch"
 awake; adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 2
 press "Stopwatch"; press "Start"; sleep 3; press "Lap"; seen "a lap is listed" "Lap 1"; shot stopwatch

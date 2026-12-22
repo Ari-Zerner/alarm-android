@@ -128,11 +128,18 @@ object Timers {
 
     const val UP_NOTE = 2
     private const val TAG = "timer"
+    const val RUN_CH = "running"
     fun nm(c: Context): NotificationManager = c.getSystemService(NotificationManager::class.java).also {
         if (it.getNotificationChannel("timer-up") == null) it.createNotificationChannel(NotificationChannel("timer-up", "Timers going off", NotificationManager.IMPORTANCE_HIGH).apply {
             setSound(null, null); enableVibration(false); setBypassDnd(true); lockscreenVisibility = Notification.VISIBILITY_PUBLIC })
-        if (it.getNotificationChannel("timers") == null) it.createNotificationChannel(NotificationChannel("timers", "Running timers and stopwatch", NotificationManager.IMPORTANCE_LOW).apply {
-            setShowBadge(false); lockscreenVisibility = Notification.VISIBILITY_PUBLIC })
+        // Normal importance, silent: a low-importance ("silent") notification is hidden from the lock screen by default, and
+        // running timers belong there, as the Clock app's do (Ari, #apps 2026-12-22: "Can we make timers for alarm and recipes
+        // show up on lock screen?"). A channel's importance can't be raised, so this is a new channel replacing "timers".
+        if (it.getNotificationChannel(RUN_CH) == null) {
+            it.createNotificationChannel(NotificationChannel(RUN_CH, "Running timers and stopwatch", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                setSound(null, null); enableVibration(false); setShowBadge(false); lockscreenVisibility = Notification.VISIBILITY_PUBLIC })
+            it.deleteNotificationChannel("timers")
+        }
     }
 
     fun actPI(c: Context, id: String, action: String): PendingIntent = PendingIntent.getBroadcast(c, 0,
@@ -151,7 +158,7 @@ object Timers {
         val shown = mutableSetOf<Int>()
         for (t in l) {
             if (TimerLogic.loud(t, now)) continue                  // the ringing notification covers it
-            val b = Notification.Builder(c, "timers").setSmallIcon(R.drawable.ic_timer).setContentTitle(title(t)).setSubText(sub(t))
+            val b = Notification.Builder(c, RUN_CH).setSmallIcon(R.drawable.ic_timer).setContentTitle(title(t)).setSubText(sub(t))
                 .setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PUBLIC).setContentIntent(openTimer(c, t))
                 .setSortKey(t.id)
             when (t.state) {
@@ -179,7 +186,7 @@ object Timers {
     fun stopwatchNote(c: Context, now: Long = System.currentTimeMillis()) {
         val n = nm(c); val s = stopwatch(c)
         if (s.elapsed(now) == 0L && !s.running) return n.cancel("sw", 1)
-        val b = Notification.Builder(c, "timers").setSmallIcon(R.drawable.ic_stopwatch).setContentTitle("Stopwatch").setOngoing(true)
+        val b = Notification.Builder(c, RUN_CH).setSmallIcon(R.drawable.ic_stopwatch).setContentTitle("Stopwatch").setOngoing(true)
             .setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PUBLIC).setContentIntent(open(c, 7, tab = 2)).setSortKey("~sw")
         if (s.running) b.setUsesChronometer(true).setWhen(now - s.elapsed(now)).setShowWhen(true).setCategory(Notification.CATEGORY_STOPWATCH)
             .setContentText(if (s.laps.isEmpty()) null else "Lap ${s.laps.size + 1}")
