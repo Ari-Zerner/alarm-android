@@ -254,7 +254,11 @@ promoted() {   # API 36 prints flag names (…|PROMOTED_ONGOING|…); older buil
     for f in $(grep -oE "flags=0x[0-9a-fA-F]+" <<<"$x" | cut -d= -f2); do (( f & 0x40000 )) && return 0; done; return 1; }
 check "Android 16 shows it as a Live Update (FLAG_PROMOTED_ONGOING: chip and top of the lock screen)" promoted || adb shell dumpsys notification --noredact | grep -A40 "pkg=com.arizerner.alarm" | grep -iE "flags=|promot" | head -6
 adb shell settings put secure lock_screen_show_silent_notifications 1; adb shell locksettings set-disabled "${LK:-true}"; awake
-adb shell input keyevent KEYCODE_HOME; sleep 2; shot timer-chip; clean
+adb shell input keyevent KEYCODE_HOME; sleep 2; shot timer-chip
+# The phone's own readout for Keel (a "diag" alarm event), since Ari's phone drew no chip where the emulator marks it promoted.
+DIAG=$(adb shell run-as $PKG cat /data/user_de/0/$PKG/files/events.jsonl | grep '"kind":"diag"' | tail -1); echo "   diag: $DIAG"
+check "the phone reports the chip readout to Keel (diag event, promoted)" 'grep -q "\"label\":\"sdk=36[^\"]* flag=1 " <<<"$DIAG"'
+clean
 
 echo "== stopwatch"
 awake; adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 2

@@ -1,5 +1,6 @@
 package com.arizerner.alarm
 
+import android.app.ActivityManager
 import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -188,6 +189,34 @@ object Timers {
         }
         n.activeNotifications.filter { it.tag == TAG && it.id !in shown }.forEach { n.cancel(TAG, it.id) }
         stopwatchNote(c, now)
+        diagSoon(c)
+    }
+
+    /**
+     * Ari's phone showed no chip (#apps 2026-12-22: "There's a timer notification icon, but no countdown chip"), while the emulator
+     * marks it promoted. So the phone reports why, through the alarm events Keel reads: once per 10 minutes, in the foreground
+     * and out of it, a line on the Android build, the Live Updates permission, and the running notification's promotion.
+     */
+    fun diagSoon(c: Context) {
+        val a = c.applicationContext
+        Handler(Looper.getMainLooper()).postDelayed({ runCatching { diag(a) }.onFailure { Store(a).log("timer diag: $it") } }, 2_000)
+    }
+
+    private fun diag(c: Context) {
+        val n = nm(c)
+        val sbn = n.activeNotifications.firstOrNull { it.notification.extras.getBoolean("android.requestPromotedOngoing") } ?: return
+        val info = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }
+        val fg = info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+        val p = prefs(c); val key = if (fg) "diag_fg" else "diag_bg"; val now = System.currentTimeMillis()
+        if (now - p.getLong(key, 0) < 10 * 60_000L) return
+        p.edit().putLong(key, now).apply()
+        fun yes(o: Any, m: String) = runCatching { if (o.javaClass.getMethod(m).invoke(o) as Boolean) "1" else "0" }.getOrDefault("?")
+        val full = runCatching { Build.VERSION::class.java.getField("SDK_INT_FULL").getInt(null) }.getOrNull()
+        val sdk = if (full != null) "${full / 100_000}.${full % 100_000}" else "${Build.VERSION.SDK_INT}"
+        val flag = if (sbn.notification.flags and 0x40000 != 0) "1" else "0"          // FLAG_PROMOTED_ONGOING
+        val imp = n.getNotificationChannel(sbn.notification.channelId)?.importance ?: -1
+        Store(c).diag("diag-${sbn.tag ?: "x"}", "sdk=$sdk rel=${Build.VERSION.RELEASE} patch=${Build.VERSION.SECURITY_PATCH} post=${yes(n, "canPostPromotedNotifications")} " +
+            "prom=${yes(sbn.notification, "hasPromotableCharacteristics")} flag=$flag imp=$imp fg=${if (fg) 1 else 0} ${Build.MODEL}")
     }
 
     /** While the stopwatch runs or holds a time: a counting notification with Pause and Lap (or Resume and Reset). */
@@ -207,7 +236,7 @@ object Timers {
     fun sw(c: Context, op: String): Stopwatch {
         val now = System.currentTimeMillis(); val s = stopwatch(c)
         val n = when (op) { "start" -> s.start(now); "pause" -> s.pause(now); "lap" -> s.lap(now); "reset" -> s.reset(); else -> s }
-        setStopwatch(c, n); stopwatchNote(c, now)
+        setStopwatch(c, n); stopwatchNote(c, now); diagSoon(c)
         return n
     }
 

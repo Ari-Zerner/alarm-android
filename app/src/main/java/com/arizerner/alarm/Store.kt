@@ -74,6 +74,12 @@ class Store(ctx: Context) {
         }
         Unit
     }
+    /** A diagnostic row for Keel (kind "diag"): a short readout with no personal data, at most 100 characters. */
+    fun diag(id: String, label: String) = synchronized(lock) {
+        runCatching { eventFile.appendText(JSONObject().put("t", System.currentTimeMillis()).put("id", id).put("label", label.take(100))
+            .put("stage", 0).put("kind", "diag").put("upBy", 0L).toString() + "\n") }
+        Unit
+    }
     fun events(): List<JSONObject> = runCatching { eventFile.readLines().mapNotNull { l -> runCatching { JSONObject(l) }.getOrNull() } }.getOrDefault(emptyList())
     fun history(): List<String> = runCatching { logFile.readLines().takeLast(300).reversed() }.getOrDefault(emptyList())
 

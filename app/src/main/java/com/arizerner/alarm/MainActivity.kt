@@ -72,6 +72,7 @@ class MainActivity : ComponentActivity() {
 
     private val preview by lazy { Sounds.Preview(this) }
     override fun onPause() { preview.stop(); super.onPause() }
+    override fun onStop() { super.onStop(); Timers.diagSoon(this) }       // the chip readout, out of the foreground
 
     private val ask = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (!ok) startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
