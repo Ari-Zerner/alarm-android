@@ -36,8 +36,9 @@ class DebugReceiver : BroadcastReceiver() {
         }
         val x = s.session; val now = System.currentTimeMillis()
         resultData = "ringing=${RingService.ringing} playing=${RingService.playing()} stage=${x?.stage} id=${x?.alarmId} " +
-            "snoozed=${(x?.snoozeUntil ?: 0) > 0} watches=${s.watches.map { it.id }} armed=${s.armed.sorted()} alarms=${s.alarms.map { it.id + ":" + it.enabled }} events=${s.events().takeLast(6).joinToString(",") { it.getString("kind") + it.getInt("stage") }} " +
+            "snoozed=${(x?.snoozeUntil ?: 0) > 0} armed=${s.armed.sorted()} alarms=${s.alarms.map { it.id + ":" + it.enabled }} events=${s.events().takeLast(6).joinToString(",") { it.getString("kind") + it.getInt("stage") }} " +
             "timers=${Timers.all(c).map { t -> "${t.id}:${t.state}:${TimerLogic.left(t, now).let { if (it >= 0) (it + 999) / 1000 else -(-it / 1000) }}:${t.from}" }} " +
-            "tsound=${TimerService.playing} sw=${Timers.stopwatch(c).let { w -> (if (w.running) "run" else "stop") + ":" + w.elapsed(now) / 1000 + ":laps" + w.laps.size }}"
+            "tsound=${TimerService.playing} sw=${Timers.stopwatch(c).let { w -> (if (w.running) "run" else "stop") + ":" + w.elapsed(now) / 1000 + ":laps" + w.laps.size }} " +
+            "watches=${s.watches.map { it.id }}"
     }
 }
