@@ -171,6 +171,25 @@ adb install -r "$APK" >/dev/null; want "rings again after the update" 'ringing=t
 echo "== Keel's ring now"
 asleep; d --es op ring --es id now >/dev/null; want "rings now, screen off, one sound" 'ringing=true playing=bright stage=2 id=now' 15; clean
 
+echo "== conditional alarms in the list (Ari, #alarm 9457)"
+adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard; sleep 1
+d --es op watch --es id w1 --es label "When Fresh is delivered" --ei in 7200 >/dev/null
+want "Keel's watch is kept" 'watches=\[w1\]' 5
+never "a watch alone rings nothing and arms nothing" 'ringing=true|armed=\[[^]]' 5
+check "nor is it Android's next alarm clock" '[ -z "$(nextalarm)" ]'
+adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 2
+seen "its row shows the label" "When Fresh is delivered"; seen "and how long Keel waits" "Rings when it happens, until"; shot watch-row
+press "Cancel"; seen "Cancel asks first" "Cancel this alarm?"; press "Keep"; want "Keep keeps it" 'watches=\[w1\]' 3
+press "Cancel"; press "Cancel it"; want "Cancel it removes it" 'watches=\[\]' 5
+check "and tells Keel (a watch_cancel event)" 'adb shell run-as $PKG cat /data/user_de/0/$PKG/files/events.jsonl | grep "\"kind\":\"watch_cancel\"" | grep -q "\"id\":\"w1\""'
+check "the row is gone" '[[ $(ui) != *"When Fresh is delivered"* ]]'
+d --es op watch --es id w2 --es label "Second watch" >/dev/null; want "another shows" 'watches=\[w2\]' 5
+d --es op unwatch --es id w2 >/dev/null; want "unwatch removes it" 'watches=\[\]' 5
+d --es op watch --es id w3 --es label "Third watch" >/dev/null; want "a third shows" 'watches=\[w3\]' 5
+d --es op ring --es id w3 >/dev/null; want "Keel's ring for it rings and drops the row" 'ringing=true .*watches=\[\]' 15
+d --es op watch --es id w4 --ei in 3 >/dev/null; sleep 5; want "a watch past its time disappears" 'watches=\[\]' 3
+clean
+
 echo "== timers (Ari, #alarm 8745: timer and stopwatch like the Clock app's)"
 awake() { adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard; sleep 1; }
 notes() { adb shell dumpsys notification --noredact | grep -oE "pkg=$PKG[^)]*tag=$1" | head -1; }

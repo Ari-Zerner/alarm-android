@@ -49,6 +49,11 @@ class Store(ctx: Context) {
         set(v) { p.edit().putString("jots", JSONArray(v.takeLast(20).map {
             JSONObject().put("id", it.id).put("text", it.text).put("at", it.sentAt).put("ok", it.ok).put("msg", it.message) }).toString()).commit() }
 
+    /** Conditional alarms Keel is waiting on (Watches): rows only, never rung or scheduled. Ended ones drop out when read. */
+    var watches: List<Watch>
+        get() = Watches.live(Watches.read(p.getString("watches", null)), System.currentTimeMillis())
+        set(v) { p.edit().putString("watches", Watches.json(v)).commit() }
+
     fun alarm(id: String) = alarms.find { it.id == id }
     fun put(a: Alarm) { val l = alarms; alarms = if (l.any { it.id == a.id }) l.map { if (it.id == a.id) a else it } else l + a }
     fun remove(id: String) { alarms = alarms.filter { it.id != id } }
@@ -74,12 +79,13 @@ class Store(ctx: Context) {
         }
         Unit
     }
-    /** A diagnostic row for Keel (kind "diag"): a short readout with no personal data, at most 100 characters. */
-    fun diag(id: String, label: String) = synchronized(lock) {
+    /** A row for Keel that isn't a ring (stage 0, upBy 0): "diag" (a short readout, no personal data) or "watch_cancel". */
+    fun note(kind: String, id: String, label: String) = synchronized(lock) {
         runCatching { eventFile.appendText(JSONObject().put("t", System.currentTimeMillis()).put("id", id).put("label", label.take(100))
-            .put("stage", 0).put("kind", "diag").put("upBy", 0L).toString() + "\n") }
+            .put("stage", 0).put("kind", kind).put("upBy", 0L).toString() + "\n") }
         Unit
     }
+    fun diag(id: String, label: String) = note("diag", id, label)
     fun events(): List<JSONObject> = runCatching { eventFile.readLines().mapNotNull { l -> runCatching { JSONObject(l) }.getOrNull() } }.getOrDefault(emptyList())
     fun history(): List<String> = runCatching { logFile.readLines().takeLast(300).reversed() }.getOrDefault(emptyList())
 

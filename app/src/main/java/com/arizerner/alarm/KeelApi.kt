@@ -32,7 +32,9 @@ object KeelApi {
     }.getOrDefault(false)
 
     const val RING_NOW_MS = 3_000L
-    val OPS = setOf("set", "remove", "ring")
+    val OPS = setOf("set", "remove", "ring", "watch", "unwatch")
+
+    @Suppress("DEPRECATION") private fun num(b: Bundle, k: String): Long? = (b.get(k) as? Number)?.toLong()      // Int or Long
 
     /** Builds the alarm a request describes, starting from the existing one with that id. Throws Bad with a readable reason. */
     fun parse(c: Context, b: Bundle): Alarm {
@@ -75,6 +77,31 @@ object KeelApi {
 
     /** Applies a request and answers with what's now true on the phone, not with what was asked. Main thread. */
     fun apply(c: Context, op: String, b0: Bundle): Bundle = try {
+        if (op == "watch" || op == "unwatch") watch(c, op, b0) else alarm(c, op, b0)
+    } catch (e: Bad) {
+        result(false, 0, e.message!!)
+    } catch (e: Exception) {
+        Store(c).log("Keel request failed: $e")
+        result(false, 0, "The alarm app hit an error")
+    }
+
+    /** A conditional alarm's row in the list (Watches): shows or hides it, never rings or schedules anything. */
+    private fun watch(c: Context, op: String, b: Bundle): Bundle {
+        val id = b.getString("id") ?: throw Bad("No alarm id")
+        if (!ID.matches(id)) throw Bad("Bad alarm id")
+        val s = Store(c); val now = System.currentTimeMillis()
+        if (op == "unwatch") {
+            val had = s.watches.any { it.id == id }
+            if (had) { s.watches = Watches.drop(s.watches, id); s.log("Keel stopped showing $id") }
+            return result(true, 0, if (had) "Removed" else "Not shown")
+        }
+        val w = Watches.parse(id, b.getString("label"), num(b, "until"), now).getOrThrow()
+        s.watches = Watches.put(s.watches, w, now)
+        s.log("Keel showing $id until ${w.until}")
+        return result(true, 0, "Showing")
+    }
+
+    private fun alarm(c: Context, op: String, b0: Bundle): Bundle {
         // "ring" = ring now (Ari, #alarm 8549, 2026-12-21: "can you just trigger an alarm rather than set a timed one?"):
         // a one-time alarm a few seconds out through the same scheduler, so it rings with the screen off, dozing, etc.
         val b = if (op != "ring") b0 else Bundle(b0).apply {
@@ -88,20 +115,18 @@ object KeelApi {
             if (old == null) throw Bad("That alarm doesn't exist")
             Scheduler.delete(c, id, "Keel removed $id")
             if (old.source == "ari" && old.enabled) Notes.keelChanged(c, old, "removed")
-            result(true, 0, "Removed")
+            return result(true, 0, "Removed")
         } else {
             Scheduler.save(c, parse(c, b), "Keel set $id")
             val saved = Store(c).alarm(id) ?: throw Bad("Couldn't save it")
             val up = if (saved.enabled) Logic.next(saved, System.currentTimeMillis(), ZoneId.systemDefault()).upBy else null
             if (saved.enabled && (up == null || Store(c).armed.none { it.startsWith("$id/") })) throw Bad("Android didn't accept it")
             if (old?.source == "ari" && old.enabled) Notes.keelChanged(c, old, if (up == null) "turned off" else "changed")
-            result(true, up ?: 0, if (up == null) "Turned off" else if (op == "ring") "Ringing now" else "Up by ${Notes.time(c, up)}")
+            // The condition was met: its row has done its job.
+            val s = Store(c)
+            if (op == "ring" && s.watches.any { it.id == id }) s.watches = Watches.drop(s.watches, id)
+            return result(true, up ?: 0, if (up == null) "Turned off" else if (op == "ring") "Ringing now" else "Up by ${Notes.time(c, up)}")
         }
-    } catch (e: Bad) {
-        result(false, 0, e.message!!)
-    } catch (e: Exception) {
-        Store(c).log("Keel request failed: $e")
-        result(false, 0, "The alarm app hit an error")
     }
 
     private fun result(ok: Boolean, next: Long, m: String) = Bundle().apply {

@@ -181,6 +181,7 @@ class MainActivity : ComponentActivity() {
         var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
         LaunchedEffect(Unit) { while (true) { delay(5_000); now = System.currentTimeMillis() } }
         val alarms = remember(tick, now) { store.alarms.sortedBy { it.hour * 60 + it.minute } }
+        val watches = remember(tick, now) { store.watches }
         val bad = remember(tick, now) { problems() }
         Scaffold(
             topBar = { TopAppBar({ Text("Alarms") }, actions = { TextButton(settings) { Text("Settings") } }) },
@@ -209,6 +210,7 @@ class MainActivity : ComponentActivity() {
                         Modifier.padding(4.dp), style = MaterialTheme.typography.titleMedium)
                 }
                 if (Jots.available(this@MainActivity)) item { AskKeel(now) }
+                items(watches, key = { "watch:" + it.id }) { WatchCard(it) }
                 items(alarms, key = { it.id }) { AlarmCard(it, now) }
             }
         }
@@ -236,6 +238,33 @@ class MainActivity : ComponentActivity() {
                         style = MaterialTheme.typography.bodyMedium)
                 }
                 if (j.ok != null || late) TextButton({ Jots.dismiss(this@MainActivity, j.id); tick++ }) { Text("Clear") }
+            }
+        }
+    }
+
+    /** A conditional alarm Keel is waiting on: no time or switch, since it rings only when Keel sees the thing happen. */
+    @Composable
+    private fun WatchCard(w: Watch) {
+        var asking by remember { mutableStateOf(false) }
+        if (asking) AlertDialog({ asking = false },
+            title = { Text("Cancel this alarm?") },
+            text = { Text("\"${w.label}\" won't ring. Keel stops waiting for it.") },
+            confirmButton = { TextButton({
+                asking = false
+                store.watches = Watches.drop(store.watches, w.id)
+                store.note("watch_cancel", w.id, w.label)
+                store.log("cancelled conditional alarm ${w.id}")
+                tick++
+            }) { Text("Cancel it") } },
+            dismissButton = { TextButton({ asking = false }) { Text("Keep") } })
+        Card(Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(w.label, fontSize = 22.sp)
+                    val day = Notes.day(this@MainActivity, w.until).let { if (it == "Today" || it == "Tomorrow") it.lowercase() else it }
+                    Text("Rings when it happens, until $day ${Notes.time(this@MainActivity, w.until)}", style = MaterialTheme.typography.bodyMedium)
+                }
+                TextButton({ asking = true }) { Text("Cancel") }
             }
         }
     }
